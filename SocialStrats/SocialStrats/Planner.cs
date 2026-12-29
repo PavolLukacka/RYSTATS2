@@ -44,12 +44,14 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
         const int few = 14;
         var routes = await wizz.RoutesAsync(from, ct);
         if (routes.Count == 0) return new([], [], true);
+        var outMask = DayMask(q.OutDays);
+        var backMask = DayMask(q.BackDays);
         var days = new List<(DateOnly Out, DateOnly? Back)>();
         for (var d = q.Start; d <= q.End && days.Count <= few; d = d.AddDays(1))
         {
-            if (!OnDay(q.OutDays, d)) continue;
+            if (!OnDay(outMask, d)) continue;
             if (!q.Return) days.Add((d, null));
-            else for (var n = q.NightsMin; n <= q.NightsMax; n++) if (d.AddDays(n) <= q.BackBy && OnDay(q.BackDays, d.AddDays(n))) days.Add((d, d.AddDays(n)));
+            else for (var n = q.NightsMin; n <= q.NightsMax; n++) if (d.AddDays(n) <= q.BackBy && OnDay(backMask, d.AddDays(n))) days.Add((d, d.AddDays(n)));
         }
         var complete = days.Count <= few && days.Count < routes.Count;
         string[] stays = !q.Return ? ["anytime"] : [.. new[] { "anytime", q.NightsMin <= 3 ? "1-3 days" : "", q.NightsMax >= 4 ? "4-8 days" : "" }.Where(x => x != "")];
@@ -65,8 +67,8 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
             var go = await PriceAsync(t.Out, airports[from], there);
             var back = t.Back == null ? null : await PriceAsync(t.Back, there, airports[from]);
             var fare = MakeFare(go, back, airports[from], there, airports[from], q.Currency);
-            var fits = Day(go.Date) >= q.Start && Day(go.Date) <= q.End && OnDay(q.OutDays, Day(go.Date)) && q.Out.Fits(go.Departs, go.Arrives)
-                && (back == null || (fare.Nights >= q.NightsMin && fare.Nights <= q.NightsMax && Day(back.Date) <= q.BackBy && OnDay(q.BackDays, Day(back.Date))
+            var fits = Day(go.Date) >= q.Start && Day(go.Date) <= q.End && OnDay(outMask, Day(go.Date)) && q.Out.Fits(go.Departs, go.Arrives)
+                && (back == null || (fare.Nights >= q.NightsMin && fare.Nights <= q.NightsMax && Day(back.Date) <= q.BackBy && OnDay(backMask, Day(back.Date))
                     && q.Back.Fits(back.Departs, back.Arrives) && string.CompareOrdinal(back.Departs, go.Arrives) > 0));
             if (fits && (!found.TryGetValue(t.To, out var best) || fare.Price < best.Price)) found[t.To] = fare;
         }
@@ -78,7 +80,17 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
             await wizz.ConvertAsync(f.Amount, f.Currency, q.Currency, ct), "W6", true, f.Currency == q.Currency ? null : f.Currency);
     }
 
-    static bool OnDay(string weekdays, DateOnly d) => weekdays == "" || weekdays.Split(',').Contains(d.DayOfWeek.ToString().ToUpperInvariant());
+    /// <summary>7-bit mask of allowed weekdays (bit 0 = Sunday .. bit 6 = Saturday). Zero-allocation O(1) checks.</summary>
+    static int DayMask(string weekdays)
+    {
+        if (weekdays == "") return 0x7F;
+        var mask = 0;
+        foreach (var part in weekdays.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            if (Enum.TryParse<DayOfWeek>(part, true, out var d)) mask |= 1 << (int)d;
+        return mask;
+    }
+
+    static bool OnDay(int mask, DateOnly d) => (mask & (1 << (int)d.DayOfWeek)) != 0;
 
     /// <summary>The cheapest Wizz Air trip to each of the given places.</summary>
     public async Task<List<Fare>> WizzFaresAsync(string from, string[] places, FareQuery q, string? lang, CancellationToken ct)
@@ -242,16 +254,40 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
             {
                 var outs = await Task.WhenAll(homes.Select(h => DaysAsync(h, place, false, q.Start, q.End, q.OutDays, q, ct)));
                 var backs = await Task.WhenAll(homes.Select(h => DaysAsync(place, h, true, q.Start, q.BackBy, q.BackDays, q, ct)));
-                var everyone = Enumerable.Range(0, homes.Length).ToArray();
-                var best = (from day in outs[0].Keys
-                            where outs.All(o => o.ContainsKey(day))
-                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
-                            where backs.All(b => b.ContainsKey(day + nights)) && everyone.All(i => string.CompareOrdinal(backs[i][day + nights].Departs, outs[i][day].Arrives) > 0)
-                            orderby everyone.Sum(i => outs[i][day].Price + backs[i][day + nights].Price), day
-                            select (Out: day, Back: day + nights)).FirstOrDefault();
-                if (best == default) return null;
-                var trips = everyone.Select(i => MakeFare(outs[i][best.Out], backs[i][best.Back], airports[homes[i]], airports[place], airports[homes[i]], q.Currency)).ToArray();
-                return new Meeting(trips, trips.Sum(t => t.Price));
+                decimal bestSum = decimal.MaxValue;
+                int bestOut = 0, bestBack = 0;
+                var backMin = backs.Sum(b => b.Count > 0 ? b.Values.Min(f => f.Price) : decimal.MaxValue / homes.Length);
+                foreach (var outDay in outs[0].Keys)
+                {
+                    decimal outSum = 0;
+                    var allOut = true;
+                    for (var i = 0; i < homes.Length; i++)
+                    {
+                        if (!outs[i].TryGetValue(outDay, out var of)) { allOut = false; break; }
+                        outSum += of.Price;
+                    }
+                    if (!allOut || outSum + backMin > bestSum) continue;
+                    for (var nights = q.NightsMin; nights <= q.NightsMax; nights++)
+                    {
+                        var backDay = outDay + nights;
+                        decimal total = outSum;
+                        var ok = true;
+                        for (var i = 0; i < homes.Length; i++)
+                        {
+                            if (!backs[i].TryGetValue(backDay, out var bf) || string.CompareOrdinal(bf.Departs, outs[i][outDay].Arrives) <= 0) { ok = false; break; }
+                            total += bf.Price;
+                        }
+                        if (ok && (total < bestSum || (total == bestSum && outDay < bestOut)))
+                        {
+                            bestSum = total; bestOut = outDay; bestBack = backDay;
+                        }
+                    }
+                }
+                if (bestSum == decimal.MaxValue) return null;
+                var trips = new Fare[homes.Length];
+                for (var i = 0; i < homes.Length; i++)
+                    trips[i] = MakeFare(outs[i][bestOut], backs[i][bestBack], airports[homes[i]], airports[place], airports[homes[i]], q.Currency);
+                return new Meeting(trips, bestSum);
             }));
             return found.OfType<Meeting>().OrderBy(m => m.Price).ToList();
 
@@ -296,21 +332,33 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
                 var there = await DaysAsync(home, pair.First, false, q.Start, q.End, "", q, ct);
                 var hop = await DaysAsync(pair.First, pair.Second, false, q.Start, last, "", q, ct);
                 var back = await DaysAsync(pair.Second, home, true, q.Start, last, "", q, ct);
-                var stay = Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1).ToArray();
-                var best = (from a in there
-                            from n in stay
-                            where hop.ContainsKey(a.Key + n)
-                            let b = hop[a.Key + n]
-                            where string.CompareOrdinal(b.Departs, a.Value.Arrives) > 0
-                            from m in stay
-                            where back.ContainsKey(a.Key + n + m)
-                            let c = back[a.Key + n + m]
-                            where string.CompareOrdinal(c.Departs, b.Arrives) > 0
-                            orderby a.Value.Price + b.Price + c.Price, a.Key
-                            select new[] { a.Value, b, c }).FirstOrDefault();
+                if (there.Count == 0 || hop.Count == 0 || back.Count == 0) return null;
+                var minHop = hop.Values.Min(f => f.Price);
+                var minBack = back.Values.Min(f => f.Price);
+                decimal bestSum = decimal.MaxValue;
+                int bestStart = 0;
+                DayFare[]? best = null;
+                foreach (var (dA, a) in there)
+                {
+                    if (a.Price + minHop + minBack > bestSum) continue;
+                    for (var n = q.NightsMin; n <= q.NightsMax; n++)
+                    {
+                        if (!hop.TryGetValue(dA + n, out var b) || string.CompareOrdinal(b.Departs, a.Arrives) <= 0) continue;
+                        if (a.Price + b.Price + minBack > bestSum) continue;
+                        for (var m = q.NightsMin; m <= q.NightsMax; m++)
+                        {
+                            if (!back.TryGetValue(dA + n + m, out var c) || string.CompareOrdinal(c.Departs, b.Arrives) <= 0) continue;
+                            var sum = a.Price + b.Price + c.Price;
+                            if (sum < bestSum || (sum == bestSum && dA < bestStart))
+                            {
+                                bestSum = sum; bestStart = dA; best = [a, b, c];
+                            }
+                        }
+                    }
+                }
                 if (best == null) return null;
                 Airport h = airports[home], x = airports[pair.First], y = airports[pair.Second];
-                return new Tour([MakeFare(best[0], null, h, x, h, q.Currency), MakeFare(best[1], null, x, y, x, q.Currency), MakeFare(best[2], null, y, h, y, q.Currency)], best.Sum(f => f.Price));
+                return new Tour([MakeFare(best[0], null, h, x, h, q.Currency), MakeFare(best[1], null, x, y, x, q.Currency), MakeFare(best[2], null, y, h, y, q.Currency)], bestSum);
             }));
             return found.OfType<Tour>().OrderBy(t => t.Price).ToList();
         }))!;
@@ -336,21 +384,41 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
         var trips = new List<Fare>();
         foreach (var (leave, home) in pairs)
         {
-            var back = (await backs[home]).ToLookup(b => b.Number);
+            var outList = (await outs[leave]).Where(o => o.Least != null).ToList();
+            var backByDay = (await backs[home]).Where(b => b.Least != null).GroupBy(b => b.Number).ToDictionary(g => g.Key, g => g.ToList());
+            if (outList.Count == 0 || backByDay.Count == 0) continue;
+            var minBack = backByDay.Values.SelectMany(x => x).Min(b => b.Least!.Value);
             while (true)
             {
-                var best = (from o in await outs[leave]
-                            where o.Least != null
-                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
-                            from b in back[o.Number + nights]
-                            where b.Least != null && (o.Fare == null || b.Fare == null || string.CompareOrdinal(b.Fare.Departs, o.Fare.Arrives) > 0)
-                            orderby o.Least + b.Least, o.Number
-                            select (Out: o, Back: b)).FirstOrDefault();
-                if (best.Out == null) break;
+                // Branch-and-bound: stop scanning outbound options once their lower bound beats the current best pair.
+                outList.Sort((a, b) => (a.Least ?? decimal.MaxValue).CompareTo(b.Least ?? decimal.MaxValue) is var cmp && cmp != 0 ? cmp : a.Number.CompareTo(b.Number));
+                Option? bestOut = null, bestBack = null;
+                var bestSum = decimal.MaxValue;
+                foreach (var o in outList)
+                {
+                    if (o.Least == null) continue;
+                    var oLeast = o.Least.Value;
+                    if (oLeast + minBack > bestSum) break;
+                    for (var nights = q.NightsMin; nights <= q.NightsMax; nights++)
+                    {
+                        if (!backByDay.TryGetValue(o.Number + nights, out var candidates)) continue;
+                        foreach (var b in candidates)
+                        {
+                            if (b.Least == null) continue;
+                            if (o.Fare != null && b.Fare != null && string.CompareOrdinal(b.Fare.Departs, o.Fare.Arrives) <= 0) continue;
+                            var sum = oLeast + b.Least.Value;
+                            if (sum < bestSum || (sum == bestSum && o.Number < (bestOut?.Number ?? int.MaxValue)))
+                            {
+                                bestSum = sum; bestOut = o; bestBack = b;
+                            }
+                        }
+                    }
+                }
+                if (bestOut == null || bestBack == null) break;
                 // Look up real prices only for days that could be the cheapest. That saves most of the requests.
-                if (best.Out.Fare == null) { await SettleAsync(best.Out, leave, there.Code, q.Currency, ct); continue; }
-                if (best.Back.Fare == null) { await SettleAsync(best.Back, there.Code, home, q.Currency, ct); continue; }
-                trips.Add(MakeFare(best.Out.Fare, best.Back.Fare, airports[leave], there, airports[home], q.Currency));
+                if (bestOut.Fare == null) { await SettleAsync(bestOut, leave, there.Code, q.Currency, ct); continue; }
+                if (bestBack.Fare == null) { await SettleAsync(bestBack, there.Code, home, q.Currency, ct); continue; }
+                trips.Add(MakeFare(bestOut.Fare, bestBack.Fare, airports[leave], there, airports[home], q.Currency));
                 break;
             }
         }
@@ -367,7 +435,8 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
     async Task<List<Option>> OptionsAsync(string from, string to, bool back, DateOnly first, DateOnly last, string weekdays, LegTimes times, FareQuery q, CancellationToken ct)
     {
         var airports = await AirportsAsync("en", ct);
-        bool Wanted(string date) => OnDay(weekdays, Day(date));
+        var mask = DayMask(weekdays);
+        bool Wanted(string date) => OnDay(mask, Day(date));
         var parts = new List<Task<List<Option>>>();
         if (Flies("FR", q.Airlines, airports, from, to)) parts.Add(RyanairAsync());
         if (Flies("W6", q.Airlines, airports, from, to)) parts.Add(WizzAsync());
@@ -383,11 +452,26 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
             var found = await Task.WhenAll(months.Select(async m =>
             {
                 var days = (await ryanair.CalendarAsync(from, to, m, q.Currency, LegTimes.Any, ct)).Where(d => Day(d.Date) >= first && Day(d.Date) <= last && Wanted(d.Date)).ToList();
-                var timetable = days.All(d => times.Fits(d.Departs, d.Arrives)) ? [] : await ryanair.TimetableAsync(from, to, m, ct);
-                return days.Select(d => times.Fits(d.Departs, d.Arrives)
-                        ? new Option(d.Date, d.Price, d, [])
-                        : new Option(d.Date, d.Price, null, [.. timetable.Where(f => f.Departs.StartsWith(d.Date) && times.Fits(f.Departs, f.Arrives))]))
-                    .Where(o => o.Fare != null || o.Others.Count > 0);
+                Dictionary<string, List<Flight>>? byDate = null;
+                if (!days.All(d => times.Fits(d.Departs, d.Arrives)))
+                {
+                    var timetable = await ryanair.TimetableAsync(from, to, m, ct);
+                    byDate = [];
+                    foreach (var f in timetable)
+                    {
+                        if (!times.Fits(f.Departs, f.Arrives)) continue;
+                        var key = f.Departs[..10];
+                        if (!byDate.TryGetValue(key, out var list)) byDate[key] = list = [];
+                        list.Add(f);
+                    }
+                }
+                var options = new List<Option>(days.Count);
+                foreach (var d in days)
+                {
+                    if (times.Fits(d.Departs, d.Arrives)) options.Add(new Option(d.Date, d.Price, d, []));
+                    else if (byDate != null && byDate.TryGetValue(d.Date, out var others) && others.Count > 0) options.Add(new Option(d.Date, d.Price, null, others));
+                }
+                return options;
             }));
             return [.. found.SelectMany(x => x)];
         }
