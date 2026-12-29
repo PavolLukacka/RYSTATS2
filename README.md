@@ -19,7 +19,7 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 - **Všetky lety v daný deň** s cenou, nielen ten najlacnejší.
 - **Spiatočné lety, víkendy aj jednosmerné lety.** Cena spiatočného letu je skutočný súčet oboch letov.
 - **Až 4 odletové letiská naraz**, napríklad Bratislava, Viedeň a Budapešť.
-- **Mapa s cenami.** Najlacnejšia štvrtina je zvýraznená, po priblížení sa zobrazia aj názvy miest.
+- **Mapa s cenami.** Čím tmavší štítok, tým lacnejší let. Farebný okraj ukazuje spoločnosť: modrá Ryanair, ružová Wizz Air. Po priblížení sa zobrazia aj názvy miest.
 - **Posuvník rozpočtu** s rozložením cien, hľadanie, filter krajiny a triedenie podľa ceny, dátumu, dĺžky letu alebo ceny za kilometer.
 - **Kalendár cien** pre cestu tam aj späť a odkaz priamo na rezerváciu.
 - **Uložené cesty.** Pri otvorení zoznamu sa overí, či cena klesla alebo stúpla.
@@ -38,6 +38,8 @@ dotnet run --project SocialStrats
 Potom otvorte `http://localhost:5295`.
 
 Aplikácia pre Windows (`SocialStrats.exe`) sa vytvorí príkazom `powershell -ExecutionPolicy Bypass -File desktop\build.ps1`.
+
+Na [Render](https://render.com) sa stránka nasadí cez `render.yaml` a `Dockerfile` (New, Blueprint, vybrať tento repozitár).
 
 Fotky, počasie a druhy ciest sú v `wwwroot/places.json`. Obnoví ich `python tools/places.py`. Zdroje: Wikimedia Commons (autor a licencia sú pri každej fotke), NASA POWER (denné údaje 2020 až 2024) a Ryanair.
 

@@ -1,0 +1,14 @@
+# Render reads this file and builds the site from the Dockerfile.
+services:
+  - type: web
+    name: socialstrats
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: rework
+    healthCheckPath: /logo.svg
+    envVars:
+      - key: BEHIND_PROXY
+        value: "true"
+    domains:
+      - socialstrats.com

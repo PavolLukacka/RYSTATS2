@@ -24,10 +24,15 @@ a { color: var(--coral-ink); }
 .leaflet-bar a svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
 .leaflet-bar a:hover { background: var(--wash); }
 
-.mark b { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); padding: 5px 9px; border-radius: 9px; background: #fff; color: var(--ink); box-shadow: 0 1px 2px #1d1b3a33, 0 3px 10px #1d1b3a26; font: 600 13px/1.25 Figtree, sans-serif; white-space: nowrap; }
-.mark.low b { background: var(--dusk); color: #fff; }
-.mark.dot:not(.hot) b { width: 12px; height: 12px; padding: 0; border-radius: 50%; border: 3px solid #fff; background: var(--soft); font-size: 0; }
-.mark.dot.low:not(.hot) b { background: var(--dusk); }
+.mark b { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); padding: 5px 9px 5px 18px; border-radius: 9px; background: var(--c, #fff); color: var(--t, var(--ink)); box-shadow: 0 0 0 1.5px #fff, 0 1px 2px #1d1b3a33, 0 3px 10px #1d1b3a26; font: 600 13px/1.25 Figtree, sans-serif; white-space: nowrap; }
+/* The airline's tail fin: Ryanair blue, Wizz Air pink, half and half when a trip uses both */
+.fin { --fin: #2f7be8; }
+.fin.W6 { --fin: #e0148a; }
+.fin.FRW6 { --fin: linear-gradient(#2f7be8 50%, #e0148a 50%); }
+.fin.W6FR { --fin: linear-gradient(#e0148a 50%, #2f7be8 50%); }
+.mark .fin::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 13px; border-radius: 9px 0 0 9px; background: var(--fin); clip-path: polygon(0 0, 55% 0, 100% 100%, 0 100%); }
+.mark.dot:not(.hot) b { width: 12px; height: 12px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: var(--fin); font-size: 0; box-shadow: 0 1px 4px #1d1b3a59; }
+.mark.dot:not(.hot) b::before { content: none; }
 .mark.over:not(.hot) b { background: #b9b7cb; box-shadow: none; }
 .mark.hot b { background: var(--coral); color: var(--ink); }
 .mark:focus-visible { outline: 0; }
@@ -35,7 +40,12 @@ a { color: var(--coral-ink); }
 .mark i { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 5px solid var(--dusk); box-shadow: 0 0 0 2px #fff, 0 2px 8px #1d1b3a59; }
 .mark.on i { border-color: var(--coral); }
 .mark span { position: absolute; left: 0; top: 15px; transform: translateX(-50%); padding: 3px 8px; border-radius: 7px; background: #ffffffe0; font: 700 13px/1.25 Figtree, sans-serif; white-space: nowrap; }
-.mark.on span { background: var(--ink); color: #fff; padding: 6px 11px; border-radius: 9px; font-size: 14px; }
+#mapKey { position: absolute; z-index: 900; left: 462px; bottom: 16px; display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-radius: 12px; background: #ffffffeb; box-shadow: var(--float); font-size: 13px; font-weight: 600; pointer-events: none; }
+#mapKey .shades { display: flex; align-items: center; gap: 8px; }
+#mapKey i { width: 96px; height: 10px; border-radius: 5px; box-shadow: inset 0 0 0 1px #1d1b3a1f; }
+#mapKey .fin { display: flex; align-items: center; gap: 6px; }
+#mapKey .fin::before { content: ""; width: 12px; height: 14px; border-radius: 3px 0 0 3px; background: var(--fin); clip-path: polygon(0 0, 55% 0, 100% 100%, 0 100%); }
+.mark.on span { background: var(--ink); color: #fff; padding: 6px 11px 6px 21px; border-radius: 9px; font-size: 14px; }
 .plane svg { position: absolute; left: -17px; top: -17px; width: 34px; fill: var(--dusk); stroke: #fff; stroke-width: 1.6; paint-order: stroke; filter: drop-shadow(0 7px 5px #1d1b3a59); }
 .mark.landed i::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 3px solid var(--coral); animation: land .9s ease-out both; }
 @keyframes land { to { transform: scale(3.6); opacity: 0; } }
@@ -235,10 +245,10 @@ a { color: var(--coral-ink); }
 .pairs button.low { background: var(--low-wash); color: var(--low); font-weight: 700; }
 .pairs button[aria-pressed=true] { background: var(--dusk); color: #fff; }
 .pairs p { font-size: 13px; color: var(--soft); }
-.air::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: #2b6fd6; }
-.air.W6::before { background: #d6137f; }
-.air.FRW6::before { background: linear-gradient(90deg, #2b6fd6 50%, #d6137f 50%); }
-.air.W6FR::before { background: linear-gradient(90deg, #d6137f 50%, #2b6fd6 50%); }
+.air::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: #2f7be8; }
+.air.W6::before { background: #e0148a; }
+.air.FRW6::before { background: linear-gradient(90deg, #2f7be8 50%, #e0148a 50%); }
+.air.W6FR::before { background: linear-gradient(90deg, #e0148a 50%, #2f7be8 50%); }
 .tag.saving { background: var(--low-wash); color: var(--low); }
 .tabs { display: flex; gap: 6px; margin-top: 16px; }
 .tab { flex: 1; min-width: 0; padding: 10px 13px; border: 0; border-radius: 14px; background: var(--wash); text-align: left; }
@@ -321,6 +331,8 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   .mapWrap { order: 2; position: sticky; inset: auto; top: 0; height: 50vh; flex: none; }
   .panel { order: 3; position: relative; z-index: 5; width: auto; flex: none; min-height: 60vh; overflow: visible; margin-top: -20px; border-radius: 22px 22px 0 0; }
   .leaflet-bottom { bottom: 20px; }
+  #mapKey { left: 10px; right: auto; top: 10px; bottom: auto; gap: 10px; padding: 6px 10px; font-size: 12px; }
+  #mapKey i { width: 60px; }
   .row:not(.tip) { grid-template-columns: 64px 1fr; gap: 12px; }
   .row:not(.tip) > .photo { width: 64px; }
   .legs { column-gap: 8px; }

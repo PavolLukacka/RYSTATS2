@@ -966,6 +966,26 @@ function mapLanguage() {
     const n = document.querySelector(selector); n.title = t(key); n.setAttribute('aria-label', t(key));
   }
 }
+/** Cheap to dear runs like an evening sky read backwards: deep dusk, violet, rose, pale light. */
+const SCALE = [[37, 34, 79], [84, 68, 159], [142, 94, 180], [222, 158, 190], [251, 220, 202], [255, 250, 245]];
+/** Gives every price its colour. The steps are even in ratio, and the dearest tenth shares the last colour. */
+function priceScale(prices) {
+  const sorted = [...prices].sort((a, b) => a - b), low = Math.max(1, sorted[0] ?? 1), high = Math.max(low * 1.2, sorted[Math.floor((sorted.length - 1) * 0.9)] ?? 1);
+  const colour = price => {
+    const x = Math.max(0, Math.min(1, Math.log(Math.max(1, price) / low) / Math.log(high / low))) * (SCALE.length - 1), i = Math.min(SCALE.length - 2, Math.floor(x));
+    const rgb = SCALE[i].map((c, k) => Math.round(c + (SCALE[i + 1][k] - c) * (x - i)));
+    const [r, g, b] = rgb.map(c => (c / 255 <= 0.04045 ? c / 3294.6 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    return `--c: rgb(${rgb.join(' ')}); --t: ${0.2126 * r + 0.7152 * g + 0.0722 * b < 0.2 ? '#fff' : '#1d1b3a'}`;
+  };
+  return { low, high, colour };
+}
+/** The small key on the map: what the shades and the tail fins mean. */
+function mapKey(fares, scale) {
+  const flown = Object.keys(AIRLINES).filter(a => fares.some(f => airlinesOf(f).includes(a))), box = $('mapKey');
+  box.hidden = !fares.length;
+  box.replaceChildren(...(scale && fares.length > 2 ? [el('span', { className: 'shades' }, money(scale.low, fares[0].currency, true), el('i', { style: `background: linear-gradient(90deg, ${SCALE.map(c => `rgb(${c.join(' ')})`).join(', ')})` }), money(scale.high, fares[0].currency, true) + '+')] : []),
+    ...flown.map(a => el('span', { className: 'fin ' + a }, AIRLINES[a])));
+}
 /** Puts prices on the map, cheapest first. Labels that would overlap become dots. */
 function drawMap() {
   if (!map) return;
@@ -976,7 +996,7 @@ function drawMap() {
     if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     return taken.push(box);
   };
-  const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: typeof text === 'string' ? el('b', {}, text) : text, iconSize: [0, 0] }), zIndexOffset: z, ...options }).addTo(marks);
+  const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: text, iconSize: [0, 0] }), zIndexOffset: z, ...options }).addTo(marks);
   const homes = showSaved && !open ? [...new Set(saved.map(f => f.from))] : open ? [...new Set([open.trip.from, open.trip.home ?? open.trip.from])] : state.from;
   for (const code of homes) {
     const a = airports.get(code);
@@ -990,22 +1010,23 @@ function drawMap() {
   const fares = source.map(f => (open?.trip.to === f.to ? open.trip : f)).sort((a, b) => a.price - b.price);
   const selected = fares.findIndex(f => f.to === open?.trip.to);
   if (selected > 0) fares.unshift(...fares.splice(selected, 1));   // the open trip gets its space first
-  const cheap = showSaved ? -1 : cheapLimit();
+  const scale = new Set(source.map(f => f.currency)).size === 1 ? priceScale(source.map(f => f.price)) : null;   // saved trips can mix currencies
+  mapKey(source, scale);
   const named = map.getZoom() >= 6;
   for (const f of fares) {
     const on = open?.trip.to === f.to, over = !showSaved && !within(f), price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
-    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 22, 30);
+    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 30, 30);
     const text = on || (named && !over && fits(full)) ? full : price;
     const label = (on && (fits(full), true)) || text === full || (!over && fits(price));
-    const marker = add(f.lat, f.lng, [on ? 'on' : '', on ? '' : over ? 'over dot' : label ? '' : 'dot', !over && f.price <= cheap ? 'low' : ''].join(' '), on ? pin(full) : text, on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: cityOf(f.to) });
-    marker.getElement()?.setAttribute('aria-label', full);
+    const marker = add(f.lat, f.lng, [on ? 'on' : '', on ? '' : over ? 'over dot' : label ? '' : 'dot'].join(' '), on ? pin(full, f) : el('b', { className: 'fin ' + airlinesOf(f).join(''), style: scale && !over ? scale.colour(f.price) : '' }, text), on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
+    marker.getElement()?.setAttribute('aria-label', `${full}, ${airlineNames(f)}`);
     marker.on('click', () => openDetail(f)).on('mouseover', () => hover(f.to, true)).on('mouseout', () => hover(null, true));
     marker.fare = f; marker.label = text; marker.full = full;
     icons.set(f.to, marker);
   }
   showRoute();
 }
-const pin = name => el('div', {}, el('i'), el('span', {}, name));
+const pin = (name, f) => el('div', {}, el('i'), el('span', { className: 'fin ' + airlinesOf(f).join('') }, name));
 let hovered = null;
 function hover(to, fromMap = false) {
   const set = (code, on) => {

@@ -1,0 +1,10 @@
+**/bin
+**/obj
+.git
+docs
+photos
+desktop
+SocialStrats/publish
+SocialStrats/deploy.zip
+*promt history
+*prompt history

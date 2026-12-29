@@ -32,6 +32,18 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
+// On Render every request comes through Cloudflare and Render's own proxy, which pass on who asked and how.
+if (app.Configuration.GetValue<bool>("BEHIND_PROXY"))
+{
+    app.Use((ctx, next) =>
+    {
+        var visitor = ctx.Request.Headers["CF-Connecting-IP"].FirstOrDefault() ?? ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0];
+        if (System.Net.IPAddress.TryParse(visitor?.Trim(), out var ip)) ctx.Connection.RemoteIpAddress = ip;
+        if (ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault()?.StartsWith("https") == true) ctx.Request.Scheme = "https";
+        return next(ctx);
+    });
+}
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
