@@ -44,4 +44,5 @@ services:
       - key: BEHIND_PROXY
         value: "true"
       - key: PAGE_ORIGINS
-        value: https://socialstrats.com,https://www.socialstrats.com,https://socialstrats.onrender.com
+        # Plain http is only here until GitHub issues the certificate. Remove it before signing in is switched on.
+        value: https://socialstrats.com,https://www.socialstrats.com,https://socialstrats.onrender.com,http://socialstrats.com
