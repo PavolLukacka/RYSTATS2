@@ -9,6 +9,10 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 ## Čo aplikácia vie
 
 - **Čas odletu aj pristátia.** Pre cestu tam aj späť si na páse oblohy nastavíte, kedy chcete odletieť a kedy pristáť.
+- **Vyberte za mňa.** Tri tipy podľa ceny, zvyčajného počasia, času na mieste a pohodlných hodín letu. Pravidlá sú v `app.js` (`ranked`), žiadna AI.
+- **Druh cesty:** pláž, mesto, pamiatky, príroda, zábava alebo lyžovačka.
+- **Odlet z jedného letiska, návrat na iné,** ak je to lacnejšie než bežná spiatočná cesta.
+- **Fotka a zvyčajné počasie** každého miesta.
 - **Presné dátumy, dni v týždni a počet nocí** od 1 do 21.
 - **Všetky lety v daný deň** s cenou, nielen ten najlacnejší.
 - **Spiatočné lety, víkendy aj jednosmerné lety.** Cena spiatočného letu je skutočný súčet oboch letov.
@@ -31,11 +35,15 @@ dotnet run --project SocialStrats
 
 Potom otvorte `http://localhost:5295`.
 
+Aplikácia pre Windows (`SocialStrats.exe`) sa vytvorí príkazom `powershell -ExecutionPolicy Bypass -File desktop\build.ps1`.
+
+Fotky, počasie a druhy ciest sú v `wwwroot/places.json`. Obnoví ich `python tools/places.py`. Zdroje: Wikimedia Commons (autor a licencia sú pri každej fotke), NASA POWER (denné údaje 2020 až 2024) a Ryanair.
+
 ## Štruktúra
 
 | Súbor | Obsah |
 |---|---|
-| `Program.cs` | Nastavenie servera, štyri API endpointy a kontrola vstupov |
+| `Program.cs` | Nastavenie servera, päť API endpointov a kontrola vstupov |
 | `Ryanair.cs` | Komunikácia s Ryanairom, cache a výpočet dĺžky letu |
 | `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
 | `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
@@ -50,12 +58,15 @@ Limit je 120 požiadaviek za minútu na jedného návštevníka.
 |---|---|
 | `GET /api/airports` | `lang` |
 | `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `backBy` (návrat najneskôr), `outTakeOff`, `outLand`, `backTakeOff`, `backLand` (miestny čas, napr. `0600-1200`), `currency`, `lang` |
+| `GET /api/mixed` | rovnaké ako `/api/fares` a `to`. Najlacnejšia cesta s návratom na iné z letísk vo `from`, alebo `null` |
 | `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `takeOff`, `land`, `currency` |
 | `GET /api/flights` | `from`, `to`, `date` (`2027-02-14`), `currency` |
 
 Letiská sa pamätajú 12 hodín, letový poriadok 3 hodiny, ceny 15 minút.
 
 Ryanair vie filtrovať len podľa času odletu. Čas pristátia preto server prepočíta na čas odletu podľa trvania každej trasy a výsledok ešte raz skontroluje.
+
+Server posiela Ryanairu najviac 40 požiadaviek naraz a potom 8 za sekundu. Ak ho Ryanair odmietne, päť minút sa nepýta a vráti chybu 503.
 
 ## Obmedzenia
 

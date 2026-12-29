@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
 
 record Airport(string Code, string Name, string Country, double Lat, double Lng, string[] Aliases, string TimeZone);
 record Leg(string Departs, string Arrives, int? Minutes, decimal Price, string Flight);
 record Fare(string From, string To, string City, string Country, double Lat, double Lng, int Km,
-    decimal Price, string Currency, Leg Out, Leg? Back, int? Nights);
+    decimal Price, string Currency, Leg Out, Leg? Back, int? Nights, string Home);
 record DayFare(string Date, string Departs, string Arrives, decimal Price);
 record Flight(string Departs, string Arrives, string Number, int? Minutes, decimal? Price);
 record FareQuery(DateOnly Start, DateOnly End, DateOnly BackBy, bool Return, int NightsMin, int NightsMax,
@@ -43,6 +44,9 @@ record struct LegTimes(Span Departs, Span Arrives)
     }
 }
 
+/// <summary>Ryanair told us to stop asking for now.</summary>
+class Refused() : Exception("Ryanair refuses requests for now.");
+
 /// <summary>Reads Ryanair's public, unofficial fare endpoints. No key is needed.</summary>
 class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 {
@@ -51,8 +55,15 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     const int MaxPages = 15;
     static readonly TimeSpan FareLife = TimeSpan.FromMinutes(15);
 
-    // Keeps us from flooding Ryanair when several visitors search at once.
-    readonly SemaphoreSlim gate = new(12);
+    // Ryanair blocks whoever asks too fast. All visitors together get a short burst, then a steady pace.
+    readonly SemaphoreSlim gate = new(6);
+    readonly TokenBucketRateLimiter pace = new(new()
+    {
+        TokenLimit = 40, TokensPerPeriod = 2, ReplenishmentPeriod = TimeSpan.FromMilliseconds(250), QueueLimit = 400,
+    });
+    // After a refusal nothing is sent for a while. Asking again at once would only make the block longer.
+    static readonly TimeSpan Rest = TimeSpan.FromMinutes(5);
+    DateTime restUntil = DateTime.MinValue;
 
     public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct)
     {
@@ -116,6 +127,63 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
             }));
             return found.SelectMany(x => x).ToList();
         }))!;
+    }
+
+    /// <summary>
+    /// The cheapest trip to one place that leaves from one of the airports and lands at another one, or null when an
+    /// ordinary return is at least as cheap. Ryanair cannot search these, so the trip is put together from single flights.
+    /// It is asked for one place at a time, because each answer takes about ten requests.
+    /// </summary>
+    public async Task<Fare?> MixedAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
+    {
+        if (!q.Return || origins.Length < 2 || origins.Contains(place)) return null;
+        return await cache.GetOrCreateAsync($"mixed:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = FareLife;
+            var airports = await AirportsAsync(lang, ct);
+            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Ryanair does not fly there.");
+            var ordinary = (await Task.WhenAll(origins.Select(o => FaresAsync(o, q, lang, ct)))).SelectMany(f => f)
+                .Where(f => f.To == place).Select(f => f.Price).DefaultIfEmpty(decimal.MaxValue).Min();
+
+            // The cheapest single flights each way, on any suitable day. Together they are the least a mixed trip can cost,
+            // so only pairs that beat the ordinary return need a closer look.
+            var single = q with { Return = false, Back = LegTimes.Any, BackDays = "" };
+            var homeQuery = single with { End = q.BackBy, OutDays = q.BackDays };
+            var outbound = await Task.WhenAll(origins.Select(o => ReadFaresAsync(airports[o], airports, single, q.Out.Departs, Span.Any, place, ct)));
+            var homeward = await ReadFaresAsync(there, airports, homeQuery, q.Back.Departs, Span.Any, string.Join(',', origins), ct);
+            var promising = (from o in outbound.SelectMany(f => f)
+                             from h in homeward
+                             where h.To != o.From && o.Price + h.Price < ordinary
+                             orderby o.Price + h.Price
+                             select (Leave: o.From, Home: h.To)).Take(2);
+
+            var found = await Task.WhenAll(promising.Select(async x =>
+            {
+                var ways = await Task.WhenAll(DaysAsync(x.Leave, place, q.Start, q.End, q.OutDays, q.Out), DaysAsync(place, x.Home, q.Start, q.BackBy, q.BackDays, q.Back));
+                var best = (from o in ways[0]
+                            from b in ways[1]
+                            let nights = Day(b.Departs).DayNumber - Day(o.Departs).DayNumber
+                            where nights >= q.NightsMin && nights <= q.NightsMax && o.Price + b.Price < ordinary
+                            orderby o.Price + b.Price, o.Departs
+                            select (Out: o, Back: b, Nights: nights)).FirstOrDefault();
+                if (best.Out == null) return null;
+                Airport leave = airports[x.Leave], home = airports[x.Home];
+                return new Fare(leave.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(leave, there)),
+                    best.Out.Price + best.Back.Price, q.Currency, AsLeg(best.Out, leave, there), AsLeg(best.Back, there, home), best.Nights, home.Code);
+            }));
+            return found.OfType<Fare>().MinBy(f => f.Price);
+        });
+
+        async Task<List<DayFare>> DaysAsync(string from, string to, DateOnly first, DateOnly last, string weekdays, LegTimes times)
+        {
+            var months = new List<DateOnly>();
+            for (var m = new DateOnly(first.Year, first.Month, 1); m <= last; m = m.AddMonths(1)) months.Add(m);
+            var days = await Task.WhenAll(months.Select(m => CalendarAsync(from, to, m, q.Currency, times, ct)));
+            return days.SelectMany(d => d).Where(d => Day(d.Date) >= first && Day(d.Date) <= last
+                && (weekdays == "" || weekdays.Split(',').Contains(Day(d.Date).DayOfWeek.ToString().ToUpperInvariant()))).ToList();
+        }
+
+        static Leg AsLeg(DayFare d, Airport from, Airport to) => new(d.Departs, d.Arrives, Minutes(d.Departs, from.TimeZone, d.Arrives, to.TimeZone), d.Price, "");
     }
 
     static IEnumerable<Span> Tighten(IEnumerable<Span> spans, int by) =>
@@ -251,7 +319,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
         var back = f.TryGetProperty("inbound", out var i) && i.ValueKind == JsonValueKind.Object ? ReadLeg(i, there, home) : null;
         int? nights = back == null ? null : Day(back.Departs).DayNumber - Day(outLeg.Departs).DayNumber;
         return new Fare(home.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(home, there)),
-            outLeg.Price + (back?.Price ?? 0), currency, outLeg, back, nights);
+            outLeg.Price + (back?.Price ?? 0), currency, outLeg, back, nights, home.Code);
     }
 
     static Leg ReadLeg(JsonElement leg, Airport from, Airport to)
@@ -284,14 +352,23 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 
     async Task<JsonDocument> GetAsync(string url, CancellationToken ct)
     {
+        if (DateTime.UtcNow < restUntil) throw new Refused();
+        using var lease = await pace.AcquireAsync(1, ct);
+        if (!lease.IsAcquired) throw new HttpRequestException("Too many requests are waiting.");
         await gate.WaitAsync(ct);
         try
         {
+            if (DateTime.UtcNow < restUntil) throw new Refused();
             using var client = http.CreateClient(HttpName);
             for (var attempt = 1; ; attempt++)
             {
                 using var response = await client.GetAsync(url, ct);
-                if (attempt < 3 && (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500))
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                {
+                    restUntil = DateTime.UtcNow + Rest;
+                    throw new Refused();
+                }
+                if (attempt < 3 && (int)response.StatusCode >= 500)
                 {
                     await Task.Delay(400 * attempt + Random.Shared.Next(200), ct);
                     continue;

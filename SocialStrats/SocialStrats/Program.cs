@@ -45,6 +45,11 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
     {
         return Results.BadRequest(new { error = e.Message });
     }
+    catch (Refused e)
+    {
+        app.Logger.LogWarning("{Message}", e.Message);
+        return Results.Json(new { error = e.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
     catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException
                               || (e is TaskCanceledException && !ctx.HttpContext.RequestAborted.IsCancellationRequested))
     {
@@ -56,29 +61,17 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
 api.MapGet("/airports", async (string? lang, Ryanair ryanair, CancellationToken ct) =>
     (await ryanair.AirportsAsync(lang, ct)).Values.OrderBy(a => a.Name));
 
-api.MapGet("/fares", async (string from, string start, string end, string? trip, int? nightsMin, int? nightsMax,
-    string? outDays, string? backDays, string? backBy, string? outTakeOff, string? outLand, string? backTakeOff, string? backLand,
-    string? currency, string? lang, Ryanair ryanair, CancellationToken ct) =>
+api.MapGet("/fares", async ([AsParameters] Search search, Ryanair ryanair, CancellationToken ct) =>
 {
-    var today = DateOnly.FromDateTime(DateTime.UtcNow);
-    var first = Input.Date(start);
-    if (first < today) first = today;
-    var last = Input.Date(end);
-    if (last < first || last > first.AddDays(370)) throw new BadInput("Pick an end date within a year after the start date.");
-
-    var origins = from.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Select(Input.Iata).Distinct().ToArray();
-    if (origins.Length is 0 or > 4) throw new BadInput("Pick 1 to 4 departure airports.");
-
-    var min = Math.Clamp(nightsMin ?? 2, 1, 30);
-    var most = Math.Clamp(nightsMax ?? 5, min, 30);
-    var home = string.IsNullOrEmpty(backBy) ? last.AddDays(most) : Input.Date(backBy);
-    if (home < first) throw new BadInput("The return has to be after the departure.");
-    var query = new FareQuery(first, last, home, trip == "return", min, most, Input.Days(outDays), Input.Days(backDays), Input.Currency(currency),
-        new LegTimes(Input.Span(outTakeOff), Input.Span(outLand)), new LegTimes(Input.Span(backTakeOff), Input.Span(backLand)));
-
-    var perOrigin = await Task.WhenAll(origins.Select(o => ryanair.FaresAsync(o, query, lang, ct)));
+    var (origins, query) = search.Read();
+    var perOrigin = await Task.WhenAll(origins.Select(o => ryanair.FaresAsync(o, query, search.Lang, ct)));
     return Results.Ok(perOrigin.SelectMany(f => f).OrderBy(f => f.Price));
+});
+
+api.MapGet("/mixed", async ([AsParameters] Search search, string to, Ryanair ryanair, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    return Results.Ok(await ryanair.MixedAsync(origins, Input.Iata(to), query, search.Lang, ct));
 });
 
 api.MapGet("/calendar", async (string from, string to, string month, string? takeOff, string? land, string? currency, Ryanair ryanair, CancellationToken ct) =>
@@ -91,6 +84,30 @@ api.MapGet("/flights", async (string from, string to, string date, string? curre
 app.Run();
 
 class BadInput(string message) : Exception(message);
+
+/// <summary>The search as it arrives in the address.</summary>
+record Search(string From, string Start, string End, string? Trip, int? NightsMin, int? NightsMax, string? OutDays, string? BackDays, string? BackBy,
+    string? OutTakeOff, string? OutLand, string? BackTakeOff, string? BackLand, string? Currency, string? Lang)
+{
+    public (string[] Origins, FareQuery Query) Read()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var first = Input.Date(Start);
+        if (first < today) first = today;
+        var last = Input.Date(End);
+        if (last < first || last > first.AddDays(370)) throw new BadInput("Pick an end date within a year after the start date.");
+
+        var origins = From.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Input.Iata).Distinct().ToArray();
+        if (origins.Length is 0 or > 4) throw new BadInput("Pick 1 to 4 departure airports.");
+
+        var min = Math.Clamp(NightsMin ?? 2, 1, 30);
+        var most = Math.Clamp(NightsMax ?? 5, min, 30);
+        var home = string.IsNullOrEmpty(BackBy) ? last.AddDays(most) : Input.Date(BackBy);
+        if (home < first) throw new BadInput("The return has to be after the departure.");
+        return (origins, new FareQuery(first, last, home, Trip == "return", min, most, Input.Days(OutDays), Input.Days(BackDays), Input.Currency(Currency),
+            new LegTimes(Input.Span(OutTakeOff), Input.Span(OutLand)), new LegTimes(Input.Span(BackTakeOff), Input.Span(BackLand))));
+    }
+}
 
 static class Input
 {
