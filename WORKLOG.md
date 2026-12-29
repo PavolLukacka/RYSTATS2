@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude (pages for Google)
+Asked: index the site on Google, do what can be done.
+Done: Search Console: sitemap sent, home page asked for. `tools/pages.py` writes nine pages (Bratislava, Vienna, Budapest in sk, en, de) and `sitemap.xml` from our own price server; the home page links to them. Prices on them are from the day they were written and say so: run it again now and then, commit, publish. A linked trip (`to=`) now opens as soon as it is known, not after the whole Wizz Air check. `publish-page.sh` handles pages in folders.
+Checked: links, markup, 360 px width, linked trips with Ryanair, Wizz Air and a place without flights.
+Left out on purpose: the `terms.html` line in `sitemap.xml` stays uncommitted until the seller is filled in.
+
 ## 2026-12-29, Claude (first partner link: Airalo)
 Asked: affiliate links; the manual install of Travelpayouts Drive did not work.
 Done: Drive is not used. It is a foreign script that changes the page and its links, and our Content-Security-Policy blocks it on purpose. "I'm here for White Label or API" in the setup skips it. The Airalo link is in `PARTNERS.data` in `app.js`; the advert note shows only where a partner link shows. `privacy.html` names Travelpayouts.

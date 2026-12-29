@@ -374,6 +374,7 @@ async function search(keepFilters = false) {
     status = places.length ? 'ready' : left ? 'loading' : fresh.size ? 'ready' : problem;
     steady(() => render(true));
     if (first && places.length) fit(true);
+    openSharedTrip(true);
   };
   /** Looks up Wizz Air places a few at a time. */
   const sweep = async next => {
@@ -444,10 +445,10 @@ async function search(keepFilters = false) {
   openSharedTrip();
   if (fresh.size > 1 && !guest()) pairUp(mine.signal, key);
 }
-function openSharedTrip() {
+/** Opens the trip from the address. While prices are still coming in (early), only when that very trip is already here. */
+function openSharedTrip(early) {
   if (!initialTrip || open || status !== 'ready') return;
   const want = initialTrip;
-  initialTrip = null;
   const all = places.flatMap(p => p.fares);
   const exact = all.find(f => f.to === want.to
     && (!want.from || f.from === want.from)
@@ -455,6 +456,8 @@ function openSharedTrip() {
     && (!want.out || f.out.departs.slice(0, 16) === want.out)
     && (!want.back || f.back?.departs.slice(0, 16) === want.back)
     && (!want.air || airlinesOf(f).join(',') === want.air));
+  if (early && !exact) return;
+  initialTrip = null;
   const fallback = all.find(f => f.to === want.to);
   if (exact) openDetail(exact);
   else if (fallback) { openDetail(fallback); toast(t('tripNotFound')); }
@@ -563,6 +566,7 @@ function labels() {
   document.title = t('mapTitle') + ' | SocialStrats';
   document.querySelector('meta[name="description"]').content = t('mapDescription');
   document.querySelectorAll('[data-t]').forEach(n => (n.textContent = t(n.dataset.t)));
+  $('cityPages').replaceChildren(...CITY_PAGES[lang].flatMap(([slug, text]) => [el('a', { href: slug + '/' }, text), ' ']));
   document.querySelectorAll('[data-label]').forEach(n => n.setAttribute('aria-label', t(n.dataset.label)));
   fillSelect($('sort'), [['price', t('byPrice')], ['date', t('byDate')], ['time', t('byTime')], ['value', t('byValue')], ['warm', t('byWarm')]], state.sort);
   fillSelect($('currency'), CURRENCIES.map(c => [c, c]), state.currency);

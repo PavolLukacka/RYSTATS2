@@ -155,6 +155,13 @@ const TEXT = {
   },
 };
 
+/** The pages for search engines, written by tools/pages.py. */
+const CITY_PAGES = {
+  sk: [['lacne-letenky-z-bratislavy', 'Lacné letenky z Bratislavy'], ['lacne-letenky-z-viedne', 'Lacné letenky z Viedne'], ['lacne-letenky-z-budapesti', 'Lacné letenky z Budapešti']],
+  en: [['cheap-flights-from-bratislava', 'Cheap flights from Bratislava'], ['cheap-flights-from-vienna', 'Cheap flights from Vienna'], ['cheap-flights-from-budapest', 'Cheap flights from Budapest']],
+  de: [['billigfluege-ab-bratislava', 'Billigflüge ab Bratislava'], ['billigfluege-ab-wien', 'Billigflüge ab Wien'], ['billigfluege-ab-budapest', 'Billigflüge ab Budapest']],
+};
+
 // Ryanair has no Slovak airport names. Airports only Wizz Air flies to come with Slovak names already.
 const SLOVAK_AIRPORTS = {
   ATH: 'Atény', BSL: 'Bazilej', BEG: 'Belehrad', BER: 'Berlín Brandenburg', BVA: 'Paríž Beauvais', XCR: 'Paríž Vatry',

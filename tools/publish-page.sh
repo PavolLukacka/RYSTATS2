@@ -13,7 +13,7 @@ git update-index --add --cacheinfo "100644,$(git hash-object -w --stdin </dev/nu
 git update-index --add --cacheinfo "100644,$(git hash-object -w tools/_headers),_headers"   # read by Cloudflare only
 # Browsers keep files for hours. A version in their address makes a new page always load its own styles and code.
 v=$(git rev-parse --short HEAD); home=SocialStrats/SocialStrats/wwwroot
-for page in index.html privacy.html terms.html; do
+for page in index.html privacy.html terms.html $(git ls-tree -r --name-only HEAD:$home | grep '/index.html$'); do
   git cat-file -e "HEAD:$home/$page" 2>/dev/null || continue   # terms.html comes once the seller is filled in
   blob=$(git show "HEAD:$home/$page" | sed -E "s/(app|i18n|mapstyle|account)\.(css|js)\"/\1.\2?$v\"/g" | git hash-object -w --stdin)
   git update-index --add --cacheinfo "100644,$blob,$page"
