@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (installable app)
+Asked: make the website installable, so that updating the web updates the app too.
+Done: `manifest.webmanifest`, `sw.js` (page from the network first, last copy only without a connection, never `/api`), "Install the app" at the bottom of the list, and a notice once on phones for people who came back. An app that was in the background for 15 minutes looks for a new version and reloads if nobody is in the middle of something. Offline has its own message. Large icons show the current logo.
+Rule: files loaded with `?version` are kept for good, so never change a versioned file without a new publish (`publish-page.sh` does this).
+Checked on a test copy: Chrome offers the install, a new version is taken, old copies are removed, opens offline, 360 and 390 px. Not on a real phone.
+
 ## 2026-12-30, Claude (social networks)
 Asked: accounts for social networks, posts, as automatic as possible.
 Done: `tools/social/post.py` makes a picture and a Slovak text from the day's prices, `.github/workflows/social.yml` sends it four times a week through Buffer from the private repository. Details in `docs/propagacia.md`.

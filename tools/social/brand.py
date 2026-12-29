@@ -23,6 +23,7 @@ def icon(size, share):
 icon(1080, .72).save(os.path.join(OUT, 'profile.png'))
 if '--icons' in sys.argv:
     for n in (192, 512): icon(n, .9).save(os.path.join(post.pages.ROOT, f'android-chrome-{n}x{n}.png'))
+    icon(512, .68).save(os.path.join(post.pages.ROOT, 'icon-maskable-512.png'))
 
 ports, city = post.names(); post.W, best = 1640, post.fares('BTS', post.TODAY + post.dt.timedelta(3), post.TODAY + post.dt.timedelta(75))
 c = Image.new('RGB', (1640, 624), DUSK)
