@@ -132,17 +132,43 @@ function labels() {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(n => (n.textContent = t(n.dataset.t)));
   document.querySelectorAll('[data-label]').forEach(n => n.setAttribute('aria-label', t(n.dataset.label)));
-  fillSelect($('trip'), TRIPS.map(v => [v, t(v)]), state.trip);
+  tripTabs();
   fillSelect($('when'), [['3', t('next3')], ['6', t('next6')], ...Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i)).map(m => [m, monthName(m)])], state.when);
   fillSelect($('nights'), STAYS.map(v => { const [a, b] = v.split('-'); return [v, t('nightsRange', { a, b })]; }), state.stay);
   fillSelect($('sort'), [['price', t('byPrice')], ['date', t('byDate')], ['time', t('byTime')], ['value', t('byValue')]], state.sort);
   fillSelect($('currency'), CURRENCIES.map(c => [c, c]), state.currency);
   $('lang').value = lang;
-  $('q').placeholder = t('find'); $('q').setAttribute('aria-label', t('find'));
+  $('q').placeholder = t('anywhere');
+  foldLabel();
   $('max').setAttribute('aria-label', t('maxPrice'));
-  $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').textContent = t('key');
-  $('nightsField').hidden = state.trip !== 'return';
+  $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').replaceChildren(el('b', {}, t('green')), ' ' + t('key'));
+  $('nights').hidden = state.trip !== 'return';
   chips();
+}
+const TRIP_ICONS = {
+  return: '<path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/>',
+  weekend: '<path d="M4 6h16v14H4zM4 10.500h16M8 3v4m8-4v4m-3.500 7h3.500v2.500h-3.500z"/>',
+  oneway: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+};
+function tripTabs() {
+  $('trip').replaceChildren(...TRIPS.map(v => {
+    const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(v === state.trip), tabIndex: v === state.trip ? 0 : -1, onclick: () => setTrip(v) });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TRIP_ICONS[v]}</svg>`;
+    b.append(t(v));
+    return b;
+  }));
+}
+function setTrip(v) {
+  state.trip = v; showSaved = false;
+  tripTabs(); $('nights').hidden = v !== 'return';
+  $('trip').querySelector('[aria-checked=true]').focus();
+  search();
+}
+function foldLabel() {
+  const folded = document.body.classList.contains('folded');
+  $('fold').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>';
+  $('fold').setAttribute('aria-label', t(folded ? 'showPanel' : 'hidePanel'));
+  $('fold').setAttribute('aria-expanded', String(!folded));
 }
 function kmBetween(a, b) {
   const r = x => (x * Math.PI) / 180;
@@ -158,12 +184,11 @@ function chips() {
   }
   input.placeholder = state.from.length < 4 ? t('addAirport') : '';
   input.disabled = state.from.length >= 4;
+  $('near').replaceChildren();
   const home = airports.get(state.from[0]);
   if (!home || state.from.length >= 4) return;
-  const near = [...airports.values()].filter(a => !state.from.includes(a.code)).map(a => [kmBetween(home, a), a]).sort((a, b) => a[0] - b[0])[0];
-  if (near && near[0] < 200) {
-    input.after(el('button', { type: 'button', className: 'chip near', title: t('nearby', { x: near[1].name, km: Math.round(near[0]) }), 'aria-label': t('nearby', { x: near[1].name, km: Math.round(near[0]) }), onclick: () => setFrom([...state.from, near[1].code]) }, '+ ' + near[1].name));
-  }
+  const [km, near] = [...airports.values()].filter(a => !state.from.includes(a.code)).map(a => [kmBetween(home, a), a]).sort((x, y) => x[0] - y[0])[0];
+  if (km < 200) $('near').append(el('button', { type: 'button', onclick: () => setFrom([...state.from, near.code]) }, t('nearby', { x: near.name, km: Math.round(km) })));
 }
 function setFrom(list) { state.from = list; chips(); search(); }
 
@@ -200,10 +225,10 @@ function toggleSave(f) {
   render();
   if (open) renderDetail();
 }
-function heart(f) {
+function keepButton(f) {
   const on = isSaved(f);
-  const b = el('button', { type: 'button', className: 'heart', 'aria-pressed': String(on), 'aria-label': `${t(on ? 'unsave' : 'save')}: ${cityOf(f.to)}`, onclick: () => toggleSave(f) });
-  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5 15.5 2.5 12 2.5 8.3A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 9.5 1.7c0 3.7-2.5 7.2-9.5 12.2z"/></svg>';
+  const b = el('button', { type: 'button', className: 'keep', 'aria-pressed': String(on), 'aria-label': `${t(on ? 'unsave' : 'save')}: ${cityOf(f.to)}`, onclick: () => toggleSave(f) });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h12v17l-6-4.500-6 4.500z"/></svg>';
   return b;
 }
 function matches(p) {
@@ -218,15 +243,20 @@ const visible = () => places.filter(p => matches(p) && within(p.fares[0])).sort(
 function describe(f) {
   return f.back ? `${date(f.out.departs)} – ${date(f.back.departs)}, ${nights(f.nights)}` : `${date(f.out.departs)}, ${clock(f.out.departs)}`;
 }
-function row(f, change) {
+/** Price at or under which a fare is in the cheapest quarter of what is on show. */
+function cheapLimit() {
+  const prices = (showSaved ? saved : places.filter(matches).map(p => p.fares[0])).map(f => f.price).sort((a, b) => a - b);
+  return prices[Math.floor((prices.length - 1) / 4)];
+}
+function row(f, change, cheap) {
   const under = state.sort === 'value' && !showSaved ? t('per100', { p: money((f.price / f.km / (f.back ? 2 : 1)) * 100, f.currency) }) : duration(f.out.minutes);
   const where = state.from.length > 1 || showSaved ? `${country(f.country)}, ${t('fromAirport', { x: cityOf(f.from) })}` : country(f.country);
   const li = el('li', { onmouseenter: () => hover(f.to), onmouseleave: () => hover(null) },
     el('button', { type: 'button', className: 'row', onclick: () => openDetail(f) },
-      el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price' }, money(f.price, f.currency)),
+      el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price' + (f.price <= cheap ? ' low' : '') }, money(f.price, f.currency)),
       el('small', {}, where), el('small', {}, under),
       el('small', { className: 'dates' }, describe(f)), change ?? null),
-    heart(f));
+    keepButton(f));
   li.dataset.to = f.to;
   return li;
 }
@@ -237,7 +267,8 @@ function render(newResults = false) {
   $('savedButton').textContent = saved.length ? `${t('saved')} (${saved.length})` : t('saved');
   $('savedButton').setAttribute('aria-pressed', String(showSaved));
   const ready = status === 'ready' && places.length > 0;
-  $('budget').hidden = $('filters').hidden = showSaved || !['loading', 'ready'].includes(status) || (status === 'ready' && !places.length);
+  $('country').hidden = $('sort').hidden = showSaved || !ready;
+  $('budget').hidden = showSaved || !['loading', 'ready'].includes(status) || (status === 'ready' && !places.length);
   $('csv').hidden = showSaved ? !saved.length : !ready;
   $('share').hidden = showSaved;
   $('savedTitle').hidden = !showSaved; $('savedTitle').textContent = t('savedTrips');
@@ -260,7 +291,7 @@ function render(newResults = false) {
     list.replaceChildren(note('none', 'noneHint'));
   } else {
     const shown = visible();
-    list.replaceChildren(...(shown.length ? shown.map(p => row(p.fares[0])) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; render(); })]));
+    list.replaceChildren(...(shown.length ? shown.map(p => row(p.fares[0], null, cheapLimit())) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; render(); })]));
   }
   drawMap();
 }
@@ -324,13 +355,14 @@ function calendar(from, to, month, currency) {
 // On a phone the whole page scrolls; on a wide screen only the panel does.
 const phone = matchMedia('(max-width: 760px)');
 const scroller = () => (phone.matches ? document.scrollingElement : $('panel'));
-let listScroll = 0;
+let listScroll = 0, listView = null;
 function openDetail(f) {
-  if (!open) listScroll = scroller().scrollTop;
+  if (!open) { listScroll = scroller().scrollTop; listView = map && [map.getCenter(), map.getZoom()]; }
   const other = places.find(p => p.key === f.to)?.fares.filter(x => !!x.back === !!f.back && x.currency === f.currency) ?? [];
   open = { trip: f, options: other.some(x => x.from === f.from) ? other : [f], outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {} };
   $('listView').hidden = true; $('detail').hidden = false;
   renderDetail(); loadMonths(); drawMap();
+  frame([airports.get(f.from), f].filter(Boolean), 7);
   scroller().scrollTop = phone.matches ? $('panel').offsetTop : 0;
   $('detail').querySelector('.link').focus({ preventScroll: true });
 }
@@ -340,6 +372,7 @@ function closeDetail(redraw = true) {
   open = null;
   $('listView').hidden = false; $('detail').hidden = true;
   if (!redraw) return;
+  if (listView) map.setView(...listView);
   render();
   scroller().scrollTop = listScroll;
   $('list').querySelector(`[data-to="${to}"] .row`)?.focus({ preventScroll: true });
@@ -408,7 +441,7 @@ function renderDetail() {
   const legText = leg => (leg ? [date(leg.departs), `${clock(leg.departs)} – ${clock(leg.arrives)}`, duration(leg.minutes), money(leg.price, f.currency)].filter(Boolean).join(', ') : null);
   $('detail').replaceChildren(
     el('button', { type: 'button', className: 'link', onclick: () => closeDetail() }, t(showSaved ? 'savedTrips' : 'back')),
-    el('header', {}, el('div', {}, el('h2', {}, cityOf(f.to)), el('p', {}, `${country(f.country)}, ${f.km.toLocaleString(locale())} km`)), complete ? heart(f) : null),
+    el('header', {}, el('div', {}, el('h2', {}, cityOf(f.to)), el('p', {}, `${country(f.country)}, ${f.km.toLocaleString(locale())} km`)), complete ? keepButton(f) : null),
     ...(open.options.length > 1 ? [el('div', { className: 'origins' }, t('alsoFrom'), ...open.options.map(o =>
       el('button', { type: 'button', 'aria-pressed': String(o.from === f.from), onclick: () => openDetail(o) }, `${cityOf(o.from)} ${money(o.price, o.currency)}`)))] : []),
     el('section', { className: 'leg' }, el('h3', {}, isReturn ? `${t('outbound')}: ${cityOf(f.from)} – ${cityOf(f.to)}` : `${cityOf(f.from)} – ${cityOf(f.to)}`), el('p', {}, legText(f.out) ?? t('pickOut')), ...monthGrid('out')),
@@ -420,21 +453,30 @@ function renderDetail() {
 }
 
 /* ---------- Map ---------- */
-let map, marks, lines;
+let map, marks, lines, base;
 const icons = new Map();   // destination -> marker
 function startMap() {
-  if (!window.L || !window.topojson) { $('key').textContent = t('noMap'); return; }
+  if (!window.L) { $('key').textContent = t('noMap'); return; }
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  map = L.map('map', { zoomControl: false, minZoom: 3, maxZoom: 8, zoomSnap: 0.5, zoomAnimation: !calm, fadeAnimation: !calm, maxBounds: [[5, -60], [75, 75]] }).setView([48, 12], 4.5);
-  L.control.zoom({ position: 'topright' }).addTo(map);
-  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>').addAttribution('Natural Earth');
+  map = L.map('map', { zoomControl: false, minZoom: 3, maxZoom: 12, zoomSnap: 0.5, zoomAnimation: !calm, fadeAnimation: !calm, maxBounds: [[0, -110], [78, 90]] }).setView([48, 6], 4.5);
+  const zoom = L.control.zoom({ position: 'bottomright' }).addTo(map).getContainer();
+  const all = el('a', { href: '#', role: 'button', id: 'showAll', onclick: e => { e.preventDefault(); fit(); } });
+  all.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>';
+  zoom.prepend(all);
+  L.DomEvent.disableClickPropagation(zoom);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>')
+    .addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>');
   lines = L.layerGroup().addTo(map);
   marks = L.layerGroup().addTo(map);
   map.on('zoomend', drawMap);
-  fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json').then(r => r.json()).then(world => {
-    const css = getComputedStyle(document.documentElement);
-    L.geoJSON(topojson.feature(world, world.objects.countries), { interactive: false, style: { fillColor: css.getPropertyValue('--land'), fillOpacity: 1, color: css.getPropertyValue('--border'), weight: 0.8 } }).addTo(map).bringToBack();
-  }).catch(() => { $('key').textContent = t('noMap'); });
+  try { base = L.maplibreGL({ style: mapStyle(lang) }).addTo(map); } catch { $('key').textContent = t('noMap'); }   // no WebGL: prices still show
+}
+function mapLanguage() {
+  if (!map) return;
+  base?.getMaplibreMap()?.setStyle(mapStyle(lang));
+  for (const [selector, key] of [['#showAll', 'showAll'], ['.leaflet-control-zoom-in', 'zoomIn'], ['.leaflet-control-zoom-out', 'zoomOut']]) {
+    const n = document.querySelector(selector); n.title = t(key); n.setAttribute('aria-label', t(key));
+  }
 }
 /** Puts prices on the map, cheapest first. Labels that would overlap become dots. */
 function drawMap() {
@@ -442,36 +484,44 @@ function drawMap() {
   marks.clearLayers(); icons.clear();
   const taken = [];
   const free = (p, w, h) => {
-    const box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+    const box = [p.x - w / 2, p.y - h, p.x + w / 2, p.y];
     if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     return taken.push(box);
   };
-  const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: el('b', {}, text), iconSize: [30, 24] }), zIndexOffset: z, ...options }).addTo(marks);
+  const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: typeof text === 'string' ? el('b', {}, text) : text, iconSize: [0, 0] }), zIndexOffset: z, ...options }).addTo(marks);
   const homes = showSaved && !open ? [...new Set(saved.map(f => f.from))] : open ? [open.trip.from] : state.from;
   for (const code of homes) {
     const a = airports.get(code);
     if (!a) continue;
-    free(map.latLngToLayerPoint([a.lat, a.lng]), 48, 28);
-    add(a.lat, a.lng, 'home', code, 2000, { interactive: false, keyboard: false });
+    const p = map.latLngToLayerPoint([a.lat, a.lng]);
+    free({ x: p.x, y: p.y + 12 }, 24, 24);
+    const named = free({ x: p.x, y: p.y + 30 }, a.name.length * 8, 17);
+    add(a.lat, a.lng, 'home', el('div', {}, el('i'), named ? el('span', {}, a.name) : null), 2000, { interactive: false, keyboard: false });
   }
   const source = showSaved ? [...new Map([...saved].sort((a, b) => b.price - a.price).map(f => [f.to, f])).values()] : places.filter(matches).map(p => p.fares[0]);
   const fares = source.sort((a, b) => a.price - b.price);
   const selected = fares.findIndex(f => f.to === open?.trip.to);
   if (selected > 0) fares.unshift(...fares.splice(selected, 1));   // the open trip gets its space first
-  const cheap = [...fares].sort((a, b) => a.price - b.price)[Math.floor((fares.length - 1) / 4)]?.price;
-  const named = map.getZoom() >= 5.5;
+  const cheap = showSaved ? -1 : cheapLimit();
+  const named = map.getZoom() >= 6;
   for (const f of fares) {
     const on = open?.trip.to === f.to, over = !showSaved && !within(f), price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
-    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 8 + 18, 26);
+    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 20, 36);
     const text = on || (named && !over && fits(full)) ? full : price;
     const label = (on && (fits(full), true)) || text === full || (!over && fits(price));
-    const marker = add(f.lat, f.lng, [on ? 'on' : '', over ? 'over dot' : label ? '' : 'dot', !over && f.price <= cheap ? 'low' : ''].join(' '), text, on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: cityOf(f.to) });
+    const marker = add(f.lat, f.lng, [on ? 'on' : '', on ? '' : over ? 'over dot' : label ? '' : 'dot', !over && f.price <= cheap ? 'low' : ''].join(' '), on ? pin(full) : text, on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: cityOf(f.to) });
     marker.getElement()?.setAttribute('aria-label', full);
     marker.on('click', () => openDetail(f)).on('mouseover', () => hover(f.to, true)).on('mouseout', () => hover(null, true));
     marker.fare = f; marker.label = text; marker.full = full;
     icons.set(f.to, marker);
   }
   showRoute();
+}
+function pin(name) {
+  const box = el('div');
+  box.innerHTML = '<svg viewBox="0 0 24 31" aria-hidden="true"><path d="M12 0A11.500 11.500 0 0 0 .5 11.500C.5 20 12 30 12 30s11.500-10 11.500-18.500A11.500 11.500 0 0 0 12 0z"/><circle cx="12" cy="11.500" r="4.200" fill="#7a0c06"/></svg>';
+  box.append(el('span', { className: 'name' }, name));
+  return box;
 }
 let hovered = null;
 function hover(to, fromMap = false) {
@@ -489,7 +539,10 @@ function showRoute() {
   if (!map) return;
   lines.clearLayers();
   const f = open?.trip ?? icons.get(hovered)?.fare, a = f && airports.get(f.from);
-  if (a) L.polyline(arc(a, f), { color: '#a3195b', weight: 2.5, interactive: false }).addTo(lines);
+  if (!a) return;
+  const path = arc(a, f);
+  L.polyline(path, { color: '#fff', weight: 8, interactive: false }).addTo(lines);
+  L.polyline(path, { color: '#1a73e8', weight: 5, interactive: false }).addTo(lines);
 }
 /** The great circle between two points. */
 function arc(a, b) {
@@ -501,10 +554,13 @@ function arc(a, b) {
     return [Math.atan2(p[2], Math.hypot(p[0], p[1])) / r, Math.atan2(p[1], p[0]) / r];
   });
 }
-function fit() {
-  const points = [...state.from.map(c => airports.get(c)).filter(Boolean), ...places.map(p => p.fares[0])];
-  if (map && points.length > 1) map.fitBounds(points.map(p => [p.lat, p.lng]), { padding: [34, 34], maxZoom: 6 });
+/** Shows all the given points in the part of the map the panel leaves free. */
+function frame(points, maxZoom) {
+  if (!map || points.length < 2) return;
+  const left = phone.matches || document.body.classList.contains('folded') ? 40 : 460;
+  map.fitBounds(points.map(p => [p.lat, p.lng]), { paddingTopLeft: [left, phone.matches ? 50 : 90], paddingBottomRight: [phone.matches ? 40 : 70, 50], maxZoom });
 }
+const fit = () => frame([...state.from.map(c => airports.get(c)).filter(Boolean), ...places.map(p => p.fares[0])], 6);
 
 /* ---------- Extras ---------- */
 let toastTimer;
@@ -532,15 +588,26 @@ input.addEventListener('keydown', e => {
 });
 $('search').addEventListener('submit', e => e.preventDefault());
 const leaveSaved = () => { showSaved = false; };
-for (const [id, key] of [['trip', 'trip'], ['when', 'when'], ['nights', 'stay'], ['currency', 'currency']]) {
-  $(id).addEventListener('change', e => { state[key] = e.target.value; $('nightsField').hidden = state.trip !== 'return'; leaveSaved(); search(); });
+for (const [id, key] of [['when', 'when'], ['nights', 'stay'], ['currency', 'currency']]) {
+  $(id).addEventListener('change', e => { state[key] = e.target.value; $('nights').hidden = state.trip !== 'return'; leaveSaved(); search(); });
 }
-$('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); await start(); });
+$('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); mapLanguage(); await start(); });
 $('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; render(); });
 $('q').addEventListener('input', () => render());
 $('country').addEventListener('change', () => render());
 $('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss2-search', state); render(); });
 $('savedButton').addEventListener('click', () => { closeDetail(false); showSaved = !showSaved; if (showSaved) checkSaved(); else render(); $('panel').scrollTop = 0; });
+$('trip').addEventListener('keydown', e => {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (step) { e.preventDefault(); setTrip(TRIPS[(TRIPS.indexOf(state.trip) + step + TRIPS.length) % TRIPS.length]); }
+});
+function fold(on) {
+  document.body.classList.toggle('folded', on);
+  $('search').inert = $('panel').inert = on;           // no tabbing into a hidden panel
+  foldLabel();
+}
+$('fold').addEventListener('click', () => fold(!document.body.classList.contains('folded')));
+phone.addEventListener('change', () => fold(false));    // phones have no fold button
 $('csv').addEventListener('click', downloadCsv);
 $('share').addEventListener('click', () => navigator.clipboard.writeText(location.href).then(() => toast(t('copied')), () => toast(t('copyFailed'))));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) closeDetail(); });
@@ -561,4 +628,5 @@ async function start() {
   await search();
 }
 startMap();
+mapLanguage();
 start();

@@ -1,6 +1,6 @@
 # SocialStrats - kam sa dá letieť s Ryanairom za váš rozpočet
 
-![Mapa s cenami víkendových letov z Bratislavy, Viedne a Budapešti](docs/app.jpg)
+![Mapa s cenami spiatočných letov z Bratislavy a Viedne](docs/app.jpg)
 
 SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cenou. Vyberiete letisko, obdobie a dĺžku pobytu, posunutím ceny zistíte, kam vám rozpočet stačí, a v kalendári si vyberiete konkrétne dni.
 
@@ -10,7 +10,7 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 
 - **Spiatočné lety, víkendy aj jednosmerné lety.** Cena spiatočného letu je skutočný súčet oboch letov.
 - **Až 4 odletové letiská naraz**, napríklad Bratislava, Viedeň a Budapešť.
-- **Mapa s cenami.** Najlacnejšia štvrtina je zvýraznená, po priblížení sa zobrazia aj názvy miest.
+- **Mapa s cenami.** Najlacnejšia štvrtina je zelená, po priblížení sa zobrazia aj názvy miest.
 - **Posuvník rozpočtu** s rozložením cien, hľadanie, filter krajiny a triedenie podľa ceny, dátumu, dĺžky letu alebo ceny za kilometer.
 - **Kalendár cien** pre cestu tam aj späť a odkaz priamo na rezerváciu.
 - **Uložené cesty.** Pri otvorení zoznamu sa overí, či cena klesla alebo stúpla.
@@ -37,7 +37,7 @@ Potom otvorte `http://localhost:5295`.
 | `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
 | `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
 
-Mapa používa Leaflet a hranice z Natural Earth.
+Mapa používa Leaflet a MapLibre s bezplatnými dlaždicami [OpenFreeMap](https://openfreemap.org) (dáta OpenStreetMap). Kľúč netreba. Vzhľad mapy je v `mapstyle.js`, logo v `logo.svg`.
 
 ## API
 
