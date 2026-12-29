@@ -46,6 +46,9 @@ services:
         sync: false
       - key: STRIPE_PRICE
         sync: false
+      # Stripe as the official seller (Managed Payments): it deals with VAT. Needs Stripe's approval of the account.
+      - key: STRIPE_SELLS
+        value: "true"
       - key: BEHIND_PROXY
         value: "true"
       - key: PAGE_ORIGINS

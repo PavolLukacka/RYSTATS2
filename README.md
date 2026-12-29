@@ -20,7 +20,7 @@ Vyberiete letisko, obdobie a dĺžku pobytu a na jednej mape uvidíte všetky mi
 - **Víkendy** od piatka do nedele jedným stlačením, aj len s letmi po 15:00.
 - **Dobrá cena?** Pri ceste vidno, či je cena nižšia než zvyčajne na tej trase v danom mesiaci.
 - **Ubytovanie a služby** pri vybranej ceste: odkazy s vyplneným mestom a dátumami.
-- **Premium** (zatiaľ vypnuté): stretnutie s kamarátom z iného letiska a najlacnejšia cesta v každom z 12 mesiacov. Platí sa cez Stripe.
+- **Premium** (zatiaľ vypnuté): stretnutie až štyroch ľudí z rôznych letísk, dve mestá v jednej ceste, najlacnejšia cesta v každom z 12 mesiacov a pre každú dĺžku pobytu do 14 nocí. Platí sa cez Stripe.
 - **Angličtina, slovenčina, nemčina**, 8 mien, export do CSV, zdieľanie odkazom.
 
 ## Spustenie na počítači

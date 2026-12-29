@@ -763,7 +763,7 @@ function render(newResults = false) {
   $('budget').classList.toggle('short', tips != null);
   const known = THEMES.filter(x => places.some(p => facts[p.key]?.themes.includes(x)));
   const at = [...$('themes').children].indexOf(document.activeElement);
-  $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend), ...(hasExtras() ? [choice(t('meetTitle'), false, () => needPremium(openMeet))] : []),
+  $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend), ...(hasExtras() ? [choice(t('meetTitle'), false, () => needPremium(openMeet)), choice(t('toursTitle'), false, () => needPremium(openTours))] : []),
     ...known.map(x => choice(t(x), theme === x, () => { theme = theme === x ? '' : x; if (tips != null) tips = 0; render(); }))] : []));
   $('themes').children[at]?.focus({ preventScroll: true });
   const list = $('list'), field = document.activeElement?.dataset?.plan;
@@ -959,7 +959,7 @@ function openPremium() {
     if (guest()) { box.close(); askLogin(async () => { search(); await loadPremium(); if (!premium.active) openPremium(); }); } else toStripe(premium.active ? 'portal' : 'checkout', buy);
   } }, t(premium.active ? 'premiumManage' : guest() ? 'premiumSignIn' : 'premiumBuy'));
   box.replaceChildren(el('h2', { id: 'premiumTitle' }, 'SocialStrats Premium'),
-    el('ul', {}, ...['meet', 'year'].map(k => el('li', {}, el('b', {}, t(k + 'Title')), el('span', {}, t(k + 'Hint'))))),
+    el('ul', {}, ...['meet', 'tours', 'year', 'stays'].map(k => el('li', {}, el('b', {}, t(k + 'Title')), el('span', {}, t(k === 'stays' ? 'staysPitch' : k + 'Hint'))))),
     ...(p && !premium.active ? [el('p', { className: 'cost' }, el('strong', {}, money(p.amount, p.currency)), ` ${t(p.interval === 'year' ? 'perYear' : 'perMonth')}`)] : []),
     buy, el('p', { className: 'small', role: 'status' }, t(premium.active ? 'premiumOn' : 'premiumTerms')),
     el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close')));
@@ -970,39 +970,98 @@ const extraError = e => { if (e.status === 402 || e.status === 401) { premium.ac
 /** One month as the server wants it. The current month starts today. */
 const monthQuery = month => ({ start: month + '-01' < today ? today : month + '-01', end: addDays(addMonths(month, 1) + '-01', -1), trip: 'return', nightsMin: state.nights[0], nightsMax: state.nights[1], currency: state.currency, lang });
 
-let meet = { friend: '', month: '' }, meeting = 0;
-function openMeet() {
+let meet = { friends: [], month: '' }, meeting = 0;
+/** The window for a search of one month: your airport, the month and whatever else the search needs. */
+function monthSearch(title, hint, fields, wait, find) {
   const box = $('meet'), months = Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i));
-  const name = a => `${a.name} (${a.code})`, mine = state.from[0];
-  if (!mine) return toast(t('noFrom'));
-  const start = el('select', { 'aria-label': t('from') }), when = el('select'), list = el('datalist', { id: 'meetPlaces' }, ...[...airports.values()].map(a => el('option', { value: name(a) })));
-  fillSelect(start, state.from.map(c => [c, cityOf(c)]), mine);
+  if (!state.from.length) return toast(t('noFrom'));
+  const start = el('select'), when = el('select');
+  fillSelect(start, state.from.map(c => [c, cityOf(c)]), state.from[0]);
   fillSelect(when, months.map(m => [m, monthName(m)]), meet.month || (months.includes(state.when) ? state.when : months[1]));
-  const friend = el('input', { type: 'text', value: airports.has(meet.friend) ? name(airports.get(meet.friend)) : '', placeholder: t('addAirport') });
-  friend.setAttribute('list', 'meetPlaces');
   const out = el('div', { className: 'meetings', 'aria-live': 'polite' }), go = el('button', { type: 'submit', className: 'button' }, t('meetGo'));
-  const find = async e => {
+  const submit = async e => {
     e.preventDefault();
-    const q = plain(friend.value.trim()), all = [...airports.values()], hit = q && (all.find(a => plain(name(a)) === q || a.code.toLowerCase() === q) ?? all.find(a => plain(a.name).startsWith(q)));
-    if (!hit || hit.code === start.value) { out.replaceChildren(el('p', {}, t(hit ? 'meetSame' : 'noAirport'))); return friend.focus(); }
-    friend.value = name(hit); meet = { friend: hit.code, month: when.value };
     const turn = ++meeting;
-    go.disabled = true; out.replaceChildren(flying(), el('p', {}, t('meetWait')));
-    try {
-      const found = await ask('premium/meet', { ...monthQuery(when.value), from: start.value, friend: hit.code, ...only(), ...(isWeekend() ? { outDays: 'FRIDAY', backDays: 'SUNDAY' } : {}) });
-      if (turn !== meeting) return;
-      const scale = priceScale(found.map(m => m.mine.price + m.theirs.price).sort((a, b) => a - b));
-      out.replaceChildren(...(found.length ? found.map(({ mine: a, theirs: b }) => el('button', { type: 'button', className: 'meeting', onclick: () => { box.close(); openDetail(a); } },
-        photo(a.to, true), el('span', {}, el('b', {}, cityOf(a.to)), el('small', {}, `${date(a.out.departs)} – ${date(a.back.departs)}`),
-          ...[a, b].map(f => el('small', {}, `${cityOf(f.from)}: `, el('span', {}, `${money(f.price, f.currency)}, ${clock(f.out.departs)} – ${clock(f.out.arrives)}`)))),
-        el('strong', { className: 'price ' + scale.tone(a.price + b.price) }, money(a.price + b.price, a.currency, true)))) : [el('p', {}, t('meetNone'))]));
-    } catch (e) { if (turn === meeting) out.replaceChildren(el('p', {}, extraError(e))); }
+    meet.month = when.value;
+    const job = find(start.value, { ...monthQuery(when.value), from: start.value }, text => out.replaceChildren(el('p', {}, text)));
+    if (!job) return;
+    go.disabled = true; out.replaceChildren(flying(), el('p', {}, t(wait)));
+    try { const rows = await job; if (turn === meeting) out.replaceChildren(...(rows.length ? rows : [el('p', {}, t('meetNone'))])); }
+    catch (e) { if (turn === meeting) out.replaceChildren(el('p', {}, extraError(e))); }
     finally { go.disabled = false; }
   };
-  box.replaceChildren(el('h2', { id: 'meetTitle' }, t('meetTitle')), el('p', {}, t('meetHint')),
-    el('form', { onsubmit: find }, el('label', {}, t('meetMe'), start), el('label', {}, t('meetFriend'), friend), el('label', {}, t('when'), when), list, go), out,
+  meeting++;
+  box.replaceChildren(el('h2', { id: 'meetTitle' }, t(title)), el('p', {}, t(hint)),
+    el('form', { onsubmit: submit }, el('label', {}, t('meetMe'), start), el('label', {}, t('when'), when), ...fields(), go), out,
     el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close')));
   if (!box.open) box.showModal();
+}
+const airportName = a => `${a.name} (${a.code})`;
+function findAirport(text) {
+  const q = plain(text.trim()), all = [...airports.values()];
+  return q && (all.find(a => plain(airportName(a)) === q || a.code.toLowerCase() === q) ?? all.find(a => plain(a.name).startsWith(q)));
+}
+function openMeet() {
+  const people = el('div', { className: 'people' }), inputs = () => [...people.querySelectorAll('input')];
+  const more = el('button', { type: 'button', className: 'link', onclick: () => { add(''); inputs().at(-1).focus(); } }, t('meetMore'));
+  const add = code => {
+    const i = el('input', { type: 'text', value: airports.has(code) ? airportName(airports.get(code)) : '', placeholder: t('addAirport') });
+    i.setAttribute('list', 'meetPlaces');
+    people.append(el('label', {}, t('meetFriend'), i));
+    more.hidden = inputs().length > 2;
+  };
+  for (const code of meet.friends.length ? meet.friends : ['']) add(code);
+  monthSearch('meetTitle', 'meetHint', () => [people, more, el('datalist', { id: 'meetPlaces' }, ...[...airports.values()].map(a => el('option', { value: airportName(a) })))], 'meetWait', (from, query, say) => {
+    const filled = inputs().filter((i, n) => !n || i.value.trim()), hits = filled.map(i => findAirport(i.value)), wrong = hits.findIndex((h, n) => !h || h.code === from || hits.indexOf(h) < n);
+    if (wrong >= 0) { say(t(hits[wrong] ? 'meetSame' : 'noAirport')); filled[wrong].focus(); return null; }
+    hits.forEach((h, n) => (filled[n].value = airportName(h)));
+    meet.friends = hits.map(h => h.code);
+    return ask('premium/meet', { ...query, friend: meet.friends.join(','), ...only(), ...(isWeekend() ? { outDays: 'FRIDAY', backDays: 'SUNDAY' } : {}) }).then(found => {
+      const scale = priceScale(found.map(m => m.price));
+      return found.map(({ trips, price }) => el('button', { type: 'button', className: 'meeting', onclick: () => { $('meet').close(); openDetail(trips[0]); } },
+        photo(trips[0].to, true), el('span', {}, el('b', {}, cityOf(trips[0].to)), el('small', {}, `${date(trips[0].out.departs)} – ${date(trips[0].back.departs)}`),
+          ...trips.map(f => el('small', {}, `${cityOf(f.from)}: `, el('span', {}, `${money(f.price, f.currency)}, ${clock(f.out.departs)} – ${clock(f.out.arrives)}`)))),
+        el('strong', { className: 'price ' + scale.tone(price) }, money(price, trips[0].currency, true))));
+    });
+  });
+}
+/** Home, one city, another city, and home again. Each flight is booked on its own. */
+function openTours() {
+  monthSearch('toursTitle', 'toursHint', () => [], 'toursWait', (from, query) => ask('premium/tours', { ...query, nightsMin: Math.min(query.nightsMin, 10), nightsMax: Math.min(query.nightsMax, 10) }).then(found => {
+    const scale = priceScale(found.map(x => x.price));
+    return found.map(({ flights, price }) => el('details', { className: 'tour' },
+      el('summary', { className: 'meeting' }, photo(flights[0].to, true),
+        el('span', {}, el('b', {}, `${cityOf(flights[0].to)}, ${cityOf(flights[1].to)}`), el('small', {}, `${date(flights[0].out.departs)} – ${date(flights[2].out.arrives)}`)),
+        el('strong', { className: 'price ' + scale.tone(price) }, money(price, flights[0].currency, true))),
+      ...flights.map(f => el('a', { href: bookingLink(f), target: '_blank', rel: 'noopener' }, el('b', {}, `${cityOf(f.from)} – ${cityOf(f.to)}`),
+        el('small', {}, `${date(f.out.departs)}, ${clock(f.out.departs)} – ${clock(f.out.arrives)}, ${money(f.price, f.currency)}`))),
+      el('p', {}, t('toursNote'))));
+  }));
+}
+/** The cheapest trip for each length of stay in the month of this trip. */
+const lengths = new Map();
+const lengthKey = f => [f.from, f.to, f.out.departs.slice(0, 7), f.currency, state.airlines, lang].join();
+async function loadLengths(f) {
+  const key = lengthKey(f), show = () => { if (open && lengthKey(open.trip) === key) renderDetail(); };
+  lengths.set(key, null); show();
+  try { lengths.set(key, await ask('premium/stays', { ...monthQuery(f.out.departs.slice(0, 7)), from: f.from, to: f.to, currency: f.currency, ...only() })); }
+  catch (e) { lengths.delete(key); toast(extraError(e)); }
+  show();
+}
+function lengthBox() {
+  const f = open.trip;
+  if (!hasExtras() || !open.backMonth || mixed(f)) return null;
+  const key = lengthKey(f), found = lengths.get(key), box = el('section', { className: 'year' }, el('h3', {}, t('staysTitle'), el('span', { className: 'tag' }, 'Premium')));
+  if (!lengths.has(key)) { box.append(el('p', {}, t('staysHint', { m: monthName(f.out.departs.slice(0, 7)) })), el('button', { type: 'button', className: 'button quiet', onclick: () => needPremium(() => loadLengths(f)) }, t('staysGo'))); return box; }
+  const scale = priceScale((found ?? []).map(x => x.price));
+  box.append(el('p', {}, t('staysNights', { m: monthName(f.out.departs.slice(0, 7)) })), el('div', { className: 'yearGrid nights' }, ...Array.from({ length: 14 }, (_, i) => {
+    const x = found?.find(x => x.nights === i + 1);
+    const b = el('button', { type: 'button', disabled: !x, className: x ? scale.tone(x.price) : found ? '' : 'wait', 'aria-pressed': String(!!x && tripId(x) === tripId(f)), onclick: () => openDetail(x) }, String(i + 1), el('b', {}, x ? money(x.price, x.currency, true) : found ? '–' : '…'));
+    b.setAttribute('aria-label', `${nights(i + 1)}, ${x ? money(x.price, x.currency) : t(found ? 'noDays' : 'loading')}`);
+    b.dataset.day = 'stay' + i;
+    return b;
+  })));
+  return box;
 }
 /** The cheapest trip in each of the next twelve months. Loaded only when asked for, three months at a time. */
 const years = new Map();
@@ -1257,7 +1316,7 @@ function renderDetail() {
       el('button', { type: 'button', 'aria-pressed': String(o.from === f.from && airlineNames(o) === airlineNames(f)), onclick: () => openDetail(o) }, badges(o), `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
     el('div', { className: 'tabs', role: 'group' }, tab('out'), isReturn ? tab('back') : null),
     ...(guest() ? [el('div', { className: 'login' }, ...loginCard('fullTrip', () => { if (open) { renderDetail(); loadMonths(); } }).children)] : [...monthGrid(side), ...flightList(side)]),
-    yearBox(), complete ? services(f) : null,
+    yearBox(), lengthBox(), complete ? services(f) : null,
     complete ? el('p', { className: 'terms' }, terms) : null,
     about?.photo ? el('p', { className: 'credit' }, el('a', { href: about.source, target: '_blank', rel: 'noopener' }, t('photoBy', { x: about.by }))) : null,
     el('div', { className: 'sum' + (split(f) ? ' both' : '') },

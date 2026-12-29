@@ -226,10 +226,30 @@ var extra = api.MapGroup("/premium").AddEndpointFilter(async (ctx, next) =>
 extra.MapGet("/meet", async ([AsParameters] Search search, string friend, Planner planner, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
+    var friends = friend.Split(',').Select(Input.Iata).Where(f => f != origins[0]).Distinct().ToArray();
+    if (query.End > query.Start.AddDays(31)) throw new BadInput("Pick one month.");
+    if (friends.Length is 0 or > 3) throw new BadInput("Pick 1 to 3 other airports.");
+    Courier.WorkQuietly();
+    string[] homes = [origins[0], .. friends];
+    await planner.CheckAsync(homes, ct);
+    return await planner.MeetAsync(homes, query, search.Lang, ct);
+});
+extra.MapGet("/tours", async ([AsParameters] Search search, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    if (query.End > query.Start.AddDays(31)) throw new BadInput("Pick one month.");
+    if (query.NightsMax > 10) throw new BadInput("Pick at most 10 nights in each city.");
+    Courier.WorkQuietly();
+    await planner.CheckAsync([origins[0]], ct);
+    return await planner.ToursAsync(origins[0], query, search.Lang, ct);
+});
+extra.MapGet("/stays", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
     if (query.End > query.Start.AddDays(31)) throw new BadInput("Pick one month.");
     Courier.WorkQuietly();
-    await planner.CheckAsync([origins[0], Input.Iata(friend)], ct);
-    return await planner.MeetAsync(origins[0], Input.Iata(friend), query, search.Lang, ct);
+    await planner.CheckAsync([origins[0], Input.Iata(to)], ct);
+    return await planner.StaysAsync(origins[0], Input.Iata(to), query, search.Lang, ct);
 });
 extra.MapGet("/year", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
 {

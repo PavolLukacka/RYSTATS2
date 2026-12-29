@@ -28,6 +28,7 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 | `SESSION_KEY` | Tajný kľúč na podpis preukazov, aspoň 32 náhodných znakov. Je len na Renderi, nikdy v gite. Po spustení Premium ho nemeňte, inak predplatné stratí väzbu na účty |
 | `STRIPE_KEY` | Obmedzený kľúč (restricted key) zo Stripe. Je len na Renderi, nikdy v gite. Prázdny znamená, že Premium sa nepredáva |
 | `STRIPE_PRICE` | ID ceny predplatného v Stripe (`price_...`) |
+| `STRIPE_SELLS` | `true` znamená, že oficiálnym predajcom je Stripe (Managed Payments): rieši DPH v jednotlivých krajinách, reklamácie platieb a podporu k platbám, za 3,5 % navyše k bežným poplatkom. Slovensko je podporované, Stripe musí účet schváliť |
 
 ## Zapnutie prihlásenia
 
@@ -39,7 +40,7 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 
 Najprv musí fungovať `https` a prihlásenie, lebo predplatné patrí k účtu.
 
-1. V Stripe vytvorte produkt s opakovanou cenou a v nastaveniach zapnite Customer Portal so zrušením predplatného.
+1. V Stripe vytvorte produkt s opakovanou cenou (daňový kód `txcd_10103000`, softvér ako služba na osobné použitie) a v nastaveniach zapnite Customer Portal so zrušením predplatného.
 2. Vytvorte restricted key s právami: Checkout Sessions zápis, Customer Portal zápis, Subscriptions čítanie, Prices čítanie. Nič iné.
 3. Na Renderi zadajte `STRIPE_KEY` a `STRIPE_PRICE`. Začnite v testovacom režime a kúpte si Premium testovacou kartou zo stránok Stripe.
 4. Pred ostrým predajom doplňte údaje predajcu, obchodné podmienky a odstúpenie od zmluvy, a presuňte stránku z GitHub Pages, ktoré nie sú určené na predaj.

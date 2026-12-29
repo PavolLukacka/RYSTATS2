@@ -21,7 +21,9 @@ Len s Premium (bez prihlásenia 401, bez zaplatenia 402), najviac jeden mesiac n
 
 | Endpoint | Parametre |
 |---|---|
-| `GET /api/premium/meet` | rovnaké ako `/api/fares` a `friend` (letisko kamaráta). Najviac 8 miest, kde obaja pristanú aj odletia v ten istý deň |
+| `GET /api/premium/meet` | rovnaké ako `/api/fares` a `friend` (1 až 3 letiská, napr. `BER,DUB`). Miesta, kde všetci pristanú aj odletia v ten istý deň, najviac 8 pre dvoch a 4 pre štyroch ľudí |
+| `GET /api/premium/tours` | rovnaké ako `/api/fares`. Dve mestá v jednej ceste, `nightsMin` a `nightsMax` platia pre každé. Len Ryanair, najviac 8 ciest |
+| `GET /api/premium/stays` | rovnaké ako `/api/fares` a `to`. Najlacnejšia cesta pre každú dĺžku od 1 do 14 nocí |
 | `GET /api/premium/year` | rovnaké ako `/api/fares` a `to`. Najlacnejšia cesta v danom období |
 
 Platby: `GET /api/premium` (ponuka, cena, či je zapnuté), `POST /api/premium/checkout` a `/portal` (vrátia adresu stránky Stripe), `POST /api/premium/confirm` (`session` z návratovej adresy).

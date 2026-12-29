@@ -396,7 +396,8 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .account.meet { width: min(480px, calc(100vw - 24px)); }
 .meet form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .meet label { font-size: 13px; font-weight: 600; min-width: 0; }
-.meet label:nth-of-type(2) { grid-row: 2; grid-column: 1 / -1; }
+.meet .people { grid-column: 1 / -1; display: grid; gap: 10px; }
+.meet form .link { grid-column: 1 / -1; justify-self: start; margin: 0; }
 .meet form input, .meet form select { display: block; width: 100%; height: 44px; margin-top: 3px; padding: 0 12px; border: 1px solid #8a88a3; border-radius: 11px; background: #fff; font-size: 16px; font-weight: 400; }
 .meet form .button { grid-column: 1 / -1; }
 .meetings { margin-top: 12px; }
@@ -405,10 +406,18 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .meeting .photo { width: 60px; height: 72px; border-radius: 10px; object-fit: cover; background: var(--wash); }
 .meeting b, .meeting small { display: block; }
 .meeting small { font-size: 13px; color: var(--soft); }
+.yearGrid.nights { grid-template-columns: repeat(7, 1fr); }
+.yearGrid.nights button b { font-size: 12.5px; }
+.tour summary { cursor: pointer; list-style: none; }
+.tour summary::-webkit-details-marker { display: none; }
+.tour a { display: block; margin: 0 4px 6px; padding: 9px 12px; border-radius: 11px; background: var(--wash); color: var(--ink); text-decoration: none; }
+.tour a:hover { background: var(--line); }
+.tour a b, .tour a small { display: block; }
+.tour a small, .meet .tour p { font-size: 13px; color: var(--soft); }
+.meet .tour p { margin: 0 4px 12px; }
 .meeting small span { white-space: nowrap; }
 @media (max-width: 430px) {
   .meet form { grid-template-columns: 1fr; }
-  .meet label:nth-of-type(2) { grid-row: auto; }
   .meet .meeting { grid-template-columns: 1fr auto; }
   .meeting .photo { display: none; }
 }
@@ -553,5 +562,5 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   body:has(#offer:not([hidden])) .viewSwitch, body.trip .offer, body.searching .offer { display: none; }
   .toast { width: max-content; max-width: calc(100vw - 32px); bottom: 90px; transform: translate(-50%, 200px); }
 }
-@media (max-width: 350px) { .legs { grid-template-columns: auto 1fr; } .legs span:nth-child(3n) { display: none; } }
+@media (max-width: 365px) { .legs { grid-template-columns: auto 1fr; } .legs span:nth-child(3n) { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

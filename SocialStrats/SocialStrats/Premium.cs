@@ -11,6 +11,8 @@ using Microsoft.Extensions.Caching.Memory;
 partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryCache cache, Members members)
 {
     readonly string key = settings["STRIPE_KEY"] ?? "", price = settings["STRIPE_PRICE"] ?? "";
+    // Stripe can be the official seller: it then pays the VAT in every country and answers complaints, for a higher fee.
+    readonly bool stripeSells = settings.GetValue<bool>("STRIPE_SELLS");
     readonly string stripe = settings["STRIPE_API"] ?? "https://api.stripe.com/v1/";
     readonly string[] pages = (settings["PAGE_ORIGINS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
 
@@ -53,12 +55,14 @@ partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryC
     public async Task<string> CheckoutAsync(string member, string? origin, string lang, CancellationToken ct)
     {
         if ((await PaidAsync(member, ct)).Active) return await PortalAsync(member, origin, lang, ct) ?? Home(origin);
-        using var made = await AskAsync(HttpMethod.Post, "checkout/sessions", new()
+        var order = new Dictionary<string, string>
         {
             ["mode"] = "subscription", ["line_items[0][price]"] = price, ["line_items[0][quantity]"] = "1", ["locale"] = lang,
             ["client_reference_id"] = member, ["subscription_data[metadata][member]"] = member,
             ["success_url"] = Home(origin) + "?premium={CHECKOUT_SESSION_ID}", ["cancel_url"] = Home(origin),
-        }, ct);
+        };
+        if (stripeSells) order["managed_payments[enabled]"] = "true";
+        using var made = await AskAsync(HttpMethod.Post, "checkout/sessions", order, ct);
         return Text(made.RootElement, "url")!;
     }
 

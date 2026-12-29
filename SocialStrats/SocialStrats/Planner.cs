@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Caching.Memory;
 using static Ryanair;
 
-/// <summary>Two people from different airports who land and leave on the same days.</summary>
-record Meeting(Fare Mine, Fare Theirs);
+/// <summary>People from different airports who land and leave on the same days, one trip each.</summary>
+record Meeting(Fare[] Trips, decimal Price);
+/// <summary>One trip through two cities: there, on to the second one, and home.</summary>
+record Tour(Fare[] Flights, decimal Price);
 record WizzStart(Fare[] Fares, string[] Places, bool Complete);
 
 /// <summary>Puts the airlines together: one airport list, one calendar, and trips that may mix airports and airlines.</summary>
@@ -214,35 +216,38 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
         return (await PairAsync([(from, place)], airports[place], airports, q with { Return = true }, ct, sameHome: true)).FirstOrDefault();
     }
 
-    /// <summary>Places that two airports share, with the cheapest days on which both people can go and both can return.</summary>
-    public async Task<List<Meeting>> MeetAsync(string mine, string theirs, FareQuery q, string? lang, CancellationToken ct)
+    /// <summary>The cheapest trip for every length of stay from 1 to 14 nights, leaving in the given days.</summary>
+    public async Task<List<Fare>> StaysAsync(string from, string place, FareQuery q, string? lang, CancellationToken ct) =>
+        [.. (await Task.WhenAll(Enumerable.Range(1, 14).Select(n => CheapestAsync(from, place, q with { NightsMin = n, NightsMax = n, BackBy = q.End.AddDays(14) }, lang, ct)))).OfType<Fare>()];
+
+    /// <summary>Places that all the airports share, with the cheapest days on which everyone can go and everyone can return.</summary>
+    public async Task<List<Meeting>> MeetAsync(string[] homes, FareQuery q, string? lang, CancellationToken ct)
     {
-        const int most = 8;                              // each place takes several requests, so only the most promising ones are looked at
-        if (mine == theirs) throw new BadInput("Pick two different airports.");
+        // Each place takes several requests per person, so only the most promising ones are looked at.
+        var most = 16 / homes.Length;
         q = q with { Return = true, Out = LegTimes.Any, Back = LegTimes.Any };
-        return (await cache.SharedAsync($"meet:{mine}:{theirs}:{lang}:{q}", ct, async (entry, ct) =>
+        return (await cache.SharedAsync($"meet:{string.Join(',', homes)}:{lang}:{q}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
             var airports = await AirportsAsync(lang, ct);
-            var (a, b) = (await LeastAsync(mine), await LeastAsync(theirs));
-            var places = a.Keys.Intersect(b.Keys).Where(p => p != mine && p != theirs).OrderBy(p => a[p] + b[p]).Take(most);
+            var least = await Task.WhenAll(homes.Select(LeastAsync));
+            var places = least.Select(l => (IEnumerable<string>)l.Keys).Aggregate((a, b) => a.Intersect(b)).Except(homes).OrderBy(p => least.Sum(l => l[p])).Take(most);
             var found = await Task.WhenAll(places.Select(async place =>
             {
-                var parts = await Task.WhenAll(
-                    OptionsAsync(mine, place, false, q.Start, q.End, q.OutDays, q.Out, q, ct), OptionsAsync(theirs, place, false, q.Start, q.End, q.OutDays, q.Out, q, ct),
-                    OptionsAsync(place, mine, true, q.Start, q.BackBy, q.BackDays, q.Back, q, ct), OptionsAsync(place, theirs, true, q.Start, q.BackBy, q.BackDays, q.Back, q, ct));
-                var days = parts.Select(p => p.Where(o => o.Fare != null).GroupBy(o => o.Number).ToDictionary(g => g.Key, g => g.MinBy(o => o.Fare!.Price)!.Fare!)).ToArray();
-                var best = (from day in days[0].Keys.Intersect(days[1].Keys)
+                var outs = await Task.WhenAll(homes.Select(h => DaysAsync(h, place, false, q.Start, q.End, q.OutDays, q, ct)));
+                var backs = await Task.WhenAll(homes.Select(h => DaysAsync(place, h, true, q.Start, q.BackBy, q.BackDays, q, ct)));
+                var everyone = Enumerable.Range(0, homes.Length).ToArray();
+                var best = (from day in outs[0].Keys
+                            where outs.All(o => o.ContainsKey(day))
                             from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
-                            where days[2].ContainsKey(day + nights) && days[3].ContainsKey(day + nights)
-                            let trip = (Go: days[0][day], Come: days[1][day], Back: days[2][day + nights], Leave: days[3][day + nights])
-                            where string.CompareOrdinal(trip.Back.Departs, trip.Go.Arrives) > 0 && string.CompareOrdinal(trip.Leave.Departs, trip.Come.Arrives) > 0
-                            orderby trip.Go.Price + trip.Come.Price + trip.Back.Price + trip.Leave.Price, day
-                            select trip).FirstOrDefault();
-                return best.Go == null ? null : new Meeting(MakeFare(best.Go, best.Back, airports[mine], airports[place], airports[mine], q.Currency),
-                    MakeFare(best.Come, best.Leave, airports[theirs], airports[place], airports[theirs], q.Currency));
+                            where backs.All(b => b.ContainsKey(day + nights)) && everyone.All(i => string.CompareOrdinal(backs[i][day + nights].Departs, outs[i][day].Arrives) > 0)
+                            orderby everyone.Sum(i => outs[i][day].Price + backs[i][day + nights].Price), day
+                            select (Out: day, Back: day + nights)).FirstOrDefault();
+                if (best == default) return null;
+                var trips = everyone.Select(i => MakeFare(outs[i][best.Out], backs[i][best.Back], airports[homes[i]], airports[place], airports[homes[i]], q.Currency)).ToArray();
+                return new Meeting(trips, trips.Sum(t => t.Price));
             }));
-            return found.OfType<Meeting>().OrderBy(m => m.Mine.Price + m.Theirs.Price).ToList();
+            return found.OfType<Meeting>().OrderBy(m => m.Price).ToList();
 
             async Task<Dictionary<string, decimal>> LeastAsync(string from)
             {
@@ -253,6 +258,55 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
 
                 async Task<List<Fare>> WizzAsync() => [.. (await WizzStartAsync(from, q, lang, ct)).Fares];
             }
+        }))!;
+    }
+
+    /// <summary>The cheapest flight on each day, by day number.</summary>
+    async Task<Dictionary<int, DayFare>> DaysAsync(string from, string to, bool back, DateOnly first, DateOnly last, string weekdays, FareQuery q, CancellationToken ct) =>
+        (await OptionsAsync(from, to, back, first, last, weekdays, LegTimes.Any, q, ct)).Where(o => o.Fare != null).GroupBy(o => o.Number).ToDictionary(g => g.Key, g => g.MinBy(o => o.Fare!.Price)!.Fare!);
+
+    /// <summary>
+    /// The cheapest ways to see two cities in one trip. Ryanair only: it lists all places from an airport in one answer,
+    /// while Wizz Air would have to be asked about every pair of cities.
+    /// </summary>
+    public async Task<List<Tour>> ToursAsync(string home, FareQuery q, string? lang, CancellationToken ct)
+    {
+        const int starts = 10, most = 8;
+        q = q with { Return = false, Out = LegTimes.Any, Back = LegTimes.Any, OutDays = "", BackDays = "", Airlines = "FR" };
+        return (await cache.SharedAsync($"tours:{home}:{lang}:{q}", ct, async (entry, ct) =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
+            var airports = await AirportsAsync(lang, ct);
+            var last = q.End.AddDays(2 * q.NightsMax);
+            // The way home from the second city costs about as much as the way there, which is known already.
+            var leave = (await ryanair.FaresAsync(home, q, lang, ct)).ToDictionary(f => f.To, f => f.Price);
+            var hops = await Task.WhenAll(leave.OrderBy(l => l.Value).Take(starts).Select(async l =>
+                (First: l.Key, On: await ryanair.FaresAsync(l.Key, q with { End = q.End.AddDays(q.NightsMax) }, lang, ct))));
+            var pairs = hops.SelectMany(h => h.On.Where(f => leave.ContainsKey(f.To) && f.To != home).Select(f => (h.First, Second: f.To, Least: leave[h.First] + f.Price + leave[f.To])))
+                .GroupBy(x => string.CompareOrdinal(x.First, x.Second) < 0 ? (x.First, x.Second) : (x.Second, x.First)).Select(g => g.MinBy(x => x.Least))
+                .OrderBy(x => x.Least).GroupBy(x => x.First).SelectMany(g => g.Take(2)).OrderBy(x => x.Least).Take(most);   // not the same city over and over
+            var found = await Task.WhenAll(pairs.Select(async pair =>
+            {
+                var there = await DaysAsync(home, pair.First, false, q.Start, q.End, "", q, ct);
+                var hop = await DaysAsync(pair.First, pair.Second, false, q.Start, last, "", q, ct);
+                var back = await DaysAsync(pair.Second, home, true, q.Start, last, "", q, ct);
+                var stay = Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1).ToArray();
+                var best = (from a in there
+                            from n in stay
+                            where hop.ContainsKey(a.Key + n)
+                            let b = hop[a.Key + n]
+                            where string.CompareOrdinal(b.Departs, a.Value.Arrives) > 0
+                            from m in stay
+                            where back.ContainsKey(a.Key + n + m)
+                            let c = back[a.Key + n + m]
+                            where string.CompareOrdinal(c.Departs, b.Arrives) > 0
+                            orderby a.Value.Price + b.Price + c.Price, a.Key
+                            select new[] { a.Value, b, c }).FirstOrDefault();
+                if (best == null) return null;
+                Airport h = airports[home], x = airports[pair.First], y = airports[pair.Second];
+                return new Tour([MakeFare(best[0], null, h, x, h, q.Currency), MakeFare(best[1], null, x, y, x, q.Currency), MakeFare(best[2], null, y, h, y, q.Currency)], best.Sum(f => f.Price));
+            }));
+            return found.OfType<Tour>().OrderBy(t => t.Price).ToList();
         }))!;
     }
 
