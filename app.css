@@ -225,6 +225,15 @@ a { color: var(--accent-ink); }
 .link { border: 0; background: none; padding: 6px 0; margin-right: 16px; color: var(--accent-ink); font-weight: 600; }
 .link:hover { text-decoration: underline; }
 
+/* An invitation to sign in */
+.login { margin: 14px 0; padding: 18px; border-radius: 16px; background: #eceafb; }
+.list li.login { margin: 8px 4px; }
+.list li.login::before, .list li.login + li::before { content: none; }
+.list li.login:hover { background: #eceafb; }
+.login strong { display: block; font-size: 17px; }
+.login p { margin: 4px 0 14px; font-size: 14px; color: var(--ink); }
+.pop .login { margin: 0; }
+
 /* ---------- One trip ---------- */
 #detail { padding: 0 20px; }
 .hero { position: relative; height: 190px; margin: 0 -20px; overflow: hidden; border-radius: 22px 22px 0 0; }
@@ -309,6 +318,12 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .page section + section { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); }
 .page p { margin-top: 12px; }
 
+/* A question that can wait */
+.offer { position: fixed; right: 16px; bottom: 16px; z-index: 1800; width: min(380px, calc(100vw - 24px)); padding: 16px 18px; border-radius: 18px; background: #fff; box-shadow: var(--float); font-weight: 500; animation: appear .3s; }
+.offer div { display: flex; gap: 8px; margin-top: 12px; }
+.offer button { flex: 1; min-height: 44px; border: 0; border-radius: 12px; background: var(--wash); font-weight: 600; }
+.offer button.yes { background: var(--accent); color: #fff; }
+
 /* ---------- Account and cookie choice ---------- */
 #accountButton { display: grid; place-items: center; width: 44px; padding: 0; }
 #accountButton svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -318,6 +333,9 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .account p { margin: 8px 0 18px; color: var(--soft); }
 .account button { display: block; }
 .account .link { margin-top: 10px; }
+.account .small { margin-top: 0; font-size: 13px; }
+#googleButton { min-height: 48px; margin-bottom: 6px; }
+.account .google + .button { margin-top: 10px; }
 .account .google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 48px; border: 1px solid #747775; border-radius: 12px; background: #fff; font-weight: 600; }
 .account .google:hover { background: var(--wash); }
 .account .google span { display: flex; }
@@ -430,6 +448,8 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 
   .cookies { inset: auto 0 0; width: auto; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; font-size: 14px; }
   .cookies div { margin-top: 12px; }
+  .offer { left: 12px; right: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body:has(#offer:not([hidden])) .viewSwitch, body.trip .offer, body.searching .offer { display: none; }
   .toast { width: max-content; max-width: calc(100vw - 32px); bottom: 90px; transform: translate(-50%, 200px); }
 }
 @media (max-width: 350px) { .legs { grid-template-columns: auto 1fr; } .legs span:nth-child(3n) { display: none; } }
