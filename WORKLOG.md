@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude (shared answers that outlive their freshness)
+Asked: keep the flights we get and recheck them for all visitors, so the airlines do not limit or lock us.
+Done: `Shared.cs`: a second `SharedAsync` with `old`. After the fresh time (Ryanair 30 min, Wizz Air 2 h) everybody gets the last answer at once (90 min and 4 h more) while one background request checks it for all. If the airline refuses, the last answer serves 12 h longer. At most 12 checks at a time, and 2 minutes between tries. Used in `Ryanair.cs` and `Wizz.cs`, never for Stripe. `privacy.html` says up to a day.
+Checked: a small program with 50 visitors at once and refusals, 9 cases. `premium.py`, `pentest.py` 0 failed. Five real searches gave the same prices as the live server.
+Open: the memory is empty after the free Render server sleeps or restarts. Keeping it needs storage outside Render.
+
 ## 2026-12-29, Claude (Premium badge, free Premium, hidden airline)
 Asked: a badge for Premium, a fuller profile, terms, affiliate links, free Premium for two people, Wizz Air missing on the live page, no "fares did not load" when they are loaded.
 Done:
