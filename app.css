@@ -676,3 +676,29 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 @media (max-width: 520px) { .fares th, .fares td { padding-right: 8px; } .fares td { font-size: 14px; } }
 #cityPages { margin-top: 10px; }
 #cityPages a { display: inline-block; margin: 0 12px 6px 0; }
+
+/* ---------- Welcome ---------- */
+.account.hello { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0 26px 26px; overflow: auto; }
+.hello .scene { margin: 0 -26px; background: var(--dusk); }
+.hello svg { display: block; width: 100%; }
+.hello circle { fill: var(--dusk); stroke: #fff; stroke-width: 5; }
+.hello .way path { fill: none; stroke: #fff; stroke-opacity: .55; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1; animation: way .9s ease-out both; }
+.hello .tag { animation: tag .35s ease-out .55s both; }
+.hello .tag + .tag { animation-delay: .7s; }
+.hello .tag + .tag + .tag { animation-delay: .85s; }
+.hello .tag rect { fill: var(--c); }
+.hello .tag rect.R { fill: #0b3a94; } .hello .tag rect.W { fill: #c8107c; }
+.hello text { fill: var(--ink); font: 700 15px Figtree, sans-serif; text-anchor: middle; }
+.hello text.R { fill: #ffd23c; font-weight: 800; } .hello text.W { fill: #fff; font-weight: 800; }
+@keyframes way { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes tag { from { opacity: 0; transform: translateY(8px); } }
+.hello h2 { margin-top: 22px; font-size: 24px; line-height: 1.2; letter-spacing: -.01em; }
+.hello p { margin-bottom: 4px; }
+.hello ol { margin: 12px 0 20px; padding: 0; list-style: none; counter-reset: step; }
+.hello li { position: relative; padding: 9px 0 9px 42px; counter-increment: step; }
+.hello li::before { content: counter(step); position: absolute; left: 0; top: 11px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--wash); color: var(--accent-ink); font-weight: 700; }
+.hello li b, .hello li span { display: block; }
+.hello li span { color: var(--soft); font-size: 14.5px; }
+.hello .button { width: 100%; }
+.hello .button + .button { margin-top: 10px; }
+@media (max-width: 760px) { .account.hello { padding: 0 20px 20px; } .hello .scene { margin: 0 -20px; } .hello svg { height: min(120px, 11vh); } .hello h2 { margin-top: 18px; font-size: 21px; } .hello li { padding-block: 6px; } .hello li::before { top: 8px; } }

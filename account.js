@@ -296,4 +296,4 @@ for (const id of ['savedButton', 'miniSaved']) $(id).addEventListener('click', (
 if (guest()) { user = null; timePop(); }
 
 accountButton();
-if (!consent.get()) askConsent(); else if (user?.drive) loadGoogle().then(() => (fresh() ? sync() : null)).catch(() => {});
+if (newcomer) openHello(() => { if (!consent.get()) askConsent(); }); else if (!consent.get()) askConsent(); else if (user?.drive) loadGoogle().then(() => (fresh() ? sync() : null)).catch(() => {});
