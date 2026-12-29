@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocialStrats</title>
+<meta name="description" content="See everywhere Ryanair can take you for your budget, on one map.">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400..900&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img src="favicon-32x32.png" alt="" width="28" height="28">SocialStrats</a>
+  <form class="search" id="search" autocomplete="off">
+    <div class="field from">
+      <label for="airport" data-t="from"></label>
+      <div class="chips" id="chips">
+        <input id="airport" role="combobox" aria-expanded="false" aria-controls="airports" aria-autocomplete="list">
+      </div>
+      <ul class="options" id="airports" role="listbox" hidden></ul>
+    </div>
+    <div class="field">
+      <label for="trip" data-t="trip"></label>
+      <select id="trip"></select>
+    </div>
+    <div class="field">
+      <label for="when" data-t="when"></label>
+      <select id="when"></select>
+    </div>
+    <div class="field" id="nightsField">
+      <label for="nights" data-t="stay"></label>
+      <select id="nights"></select>
+    </div>
+  </form>
+  <div class="tools">
+    <button type="button" class="plain" id="savedButton" aria-pressed="false"></button>
+    <select id="currency" data-label="currency"></select>
+    <select id="lang" data-label="language">
+      <option value="en">English</option><option value="sk">Slovenčina</option><option value="de">Deutsch</option>
+    </select>
+  </div>
+</header>
+
+<main>
+  <section class="panel" id="panel">
+    <div id="listView">
+      <div class="budget" id="budget">
+        <p class="reach" id="reach" aria-live="polite"></p>
+        <div class="bars" id="bars" aria-hidden="true"></div>
+        <input type="range" id="max" min="0" step="1">
+      </div>
+      <div class="filters" id="filters">
+        <input type="search" id="q">
+        <select id="country" data-label="country"></select>
+        <select id="sort" data-label="sort"></select>
+      </div>
+      <h2 id="savedTitle" hidden></h2>
+      <ol class="list" id="list"></ol>
+      <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
+      <p class="foot"><span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a></p>
+    </div>
+    <article id="detail" hidden></article>
+  </section>
+  <section class="mapWrap">
+    <div id="map"></div>
+    <p class="key" id="key"></p>
+  </section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,333 +1,62 @@
-# SocialStrats - skener výhodných leteniek Ryanair
+# SocialStrats - kam sa dá letieť s Ryanairom za váš rozpočet
 
-## Nasadená verzia aplikácie
+![Mapa s cenami víkendových letov z Bratislavy, Viedne a Budapešti](docs/app.jpg)
 
-Aplikácia je dostupná online na adrese:
+SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cenou. Vyberiete letisko, obdobie a dĺžku pobytu, posunutím ceny zistíte, kam vám rozpočet stačí, a v kalendári si vyberiete konkrétne dni.
 
-[https://rystats.azurewebsites.net/](https://rystats.azurewebsites.net/)
+> **Verzia 2.** Aplikácia bola prepracovaná a AI agent bol odstránený. Staršia verzia s agentom je v histórii repozitára (commit `7b53f23`). Kým sa verzia 2 nenasadí, na [rystats.azurewebsites.net](https://rystats.azurewebsites.net/) beží staršia verzia. Sekcie o prínose členov tímu nižšie opisujú pôvodnú verziu.
 
-Nasadená verzia obsahuje funkčný skener letov, AI chat, mapu, filtrovanie, kalendár cien, uložené lety a ďalšie časti aplikácie. 
+## Čo aplikácia vie
 
-Github verzia :  Tu AI chat asistent není aktívny, pretože na jeho spustenie je potrebné doplniť platný `OPENAI_API_KEY` v nastaveniach prostredia.
+- **Spiatočné lety, víkendy aj jednosmerné lety.** Cena spiatočného letu je skutočný súčet oboch letov.
+- **Až 4 odletové letiská naraz**, napríklad Bratislava, Viedeň a Budapešť.
+- **Mapa s cenami.** Najlacnejšia štvrtina je zvýraznená, po priblížení sa zobrazia aj názvy miest.
+- **Posuvník rozpočtu** s rozložením cien, hľadanie, filter krajiny a triedenie podľa ceny, dátumu, dĺžky letu alebo ceny za kilometer.
+- **Kalendár cien** pre cestu tam aj späť a odkaz priamo na rezerváciu.
+- **Uložené cesty.** Pri otvorení zoznamu sa overí, či cena klesla alebo stúpla.
+- **Angličtina, slovenčina a nemčina**, 8 mien, export do CSV a odkaz na zdieľanie hľadania.
 
-Bez OpenAI kľúča zostáva aplikácia použiteľná na vyhľadávanie a porovnávanie letov. Obmedzená je iba AI časť.
+## Spustenie
 
-Oporúčame pozrieť video pre pochopenie AI agenta: VIDEO - https://drive.google.com/file/d/1_5iTskNsZ1itEGE9Nos_Eo2rBByxJ2X_/view?usp=sharing -  Serhii
-
-
-SocialStrats je webová aplikácia na hľadanie lacných letov Ryanair. Používateľ si vyberie odletové letisko, mesiac a rozpočet, aplikácia prejde dostupné trasy a výsledky zobrazí na interaktívnej mape. Okrem klasického zoznamu letov ukazuje aj hodnotu letu cez cenu za kilometer a ponúka AI asistenta, ktorý pomáha nájsť vhodnú destináciu podľa preferencií.
-
----
-
-## Prehľad projektu
-
-Cieľom projektu je zjednodušiť hľadanie lacných európskych letov. Namiesto toho, aby používateľ ručne prechádzal jednotlivé destinácie, SocialStrats načíta verejne dostupné dáta Ryanairu, zoradí ich podľa ceny a hodnoty a ukáže ich vizuálne na mape.
-
-Aplikácia je postavená tak, aby bola použiteľná aj bez AI časti. Základný skener letov funguje samostatne. AI trip planner je doplnková funkcia, ktorá používateľovi pomáha cez krátku konverzáciu spresniť rozpočet, vzdialenosť, typ destinácie a štýl výletu.
-
----
-
-## Hlavné funkcie
-
-| Funkcia | Popis |
-|---|---|
-| **Vyhľadávanie letov** | Prejde Ryanair trasy z vybraného odletového letiska pre konkrétny mesiac. |
-| **Interaktívna mapa** | Mapa postavená na Leaflet.js zobrazuje destinácie, ceny, markery a animované trasy. |
-| **AI plánovač výletu** | Konverzačný asistent cez OpenAI API pomáha vybrať lety podľa rozpočtu, vzdialenosti a preferencií. |
-| **Kalendár cien** | Zobrazuje ceny pre konkrétnu trasu počas celého mesiaca a farebne odlišuje lacnejšie a drahšie dni. |
-| **Spiatočný let** | Používateľ vie nastaviť dĺžku pobytu, pozrieť cenu spiatočného letu a porovnať celkovú cenu tam aj späť. |
-| **Uložené lety** | Obľúbené lety sa ukladajú do `localStorage` v prehliadači a dajú sa exportovať do CSV. |
-| **Analytická časť** | Obsahuje histogram cien, graf ceny za kilometer, priemerné a mediánové hodnoty a ďalšie porovnania. |
-| **Viacjazyčnosť** | Rozhranie podporuje angličtinu, slovenčinu a nemčinu. Jazyk sa prepína cez cookie, query string alebo hlavičku prehliadača. |
-| **CSV export** | Výsledky vyhľadávania alebo uložené lety je možné exportovať ako CSV súbor. |
-
----
-
-## Použité technológie
-
-| Vrstva | Technológia |
-|---|---|
-| Framework | ASP.NET Core (.NET 10), Razor Pages |
-| Jazyk | C# 13 |
-| Frontend | Vanilla JavaScript, HTML5, CSS3 |
-| Mapa | Leaflet.js 1.9.4 |
-| Grafy | Chart.js 4.4.1 |
-| AI | OpenAI API, predvolene `gpt-4o-mini` |
-| Zdroj dát | Verejné Ryanair API, neoficiálne a bez potreby autentifikácie |
-| Cacheovanie | ASP.NET Core IMemoryCache |
-| Rate limiting | ASP.NET Core RateLimiter, 60 požiadaviek za minútu na IP adresu |
-| Databáza | Nepoužíva sa. Aplikácia je bezstavová a dáta drží len dočasne v cache alebo v prehliadači. |
-
----
-
-## Štruktúra projektu
-
-```
-SocialStrats/
-├── SocialStrats.sln
-└── SocialStrats/
-    ├── Program.cs                  # Backend logika, API endpointy a dátové modely
-    ├── SocialStrats.csproj
-    ├── appsettings.json
-    ├── appsettings.Development.json
-    ├── .env                        # Lokálne tajné kľúče, necommitujú sa
-    ├── .env.example                # Vzor pre premenné prostredia
-    ├── Pages/
-    │   ├── Index.cshtml            # Hlavná anglická stránka, UI a JavaScript
-    │   ├── Index.cshtml.cs
-    │   ├── Index.sk.cshtml         # Slovenská verzia
-    │   ├── Index.de.cshtml         # Nemecká verzia
-    │   ├── Privacy.cshtml
-    │   ├── SetLanguage.cshtml      # Prepínanie jazyka
-    │   └── Shared/
-    │       └── _Layout.cshtml      # Spoločný layout
-    ├── Properties/
-    │   └── launchSettings.json
-    └── wwwroot/
-        ├── css/
-        ├── js/
-        └── lib/                    # Bootstrap, jQuery, jQuery Validation
-```
-
----
-
-## Požiadavky na spustenie
-
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- [OpenAI API key](https://platform.openai.com/api-keys), ak chcete používať AI plánovač. Samotné vyhľadávanie letov funguje aj bez neho.
-
----
-
-## Spustenie projektu
-
-### 1. Naklonovanie repozitára
+Potrebujete [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Žiadny API kľúč netreba.
 
 ```bash
-git clone https://github.com/PhoeniX987/RYSTATS2V.git
-cd RYSTATS2V/SocialStrats
-```
-
-### 2. Vytvorenie `.env` súboru
-
-Skopírujte vzorový súbor a doplňte vlastné hodnoty:
-
-```bash
-cp SocialStrats/.env.example SocialStrats/.env
-```
-
-V súbore `SocialStrats/.env` nastavte:
-
-```
-OPENAI_API_KEY=sk-proj-your-real-key-here
-OPENAI_MODEL=gpt-4o-mini
-```
-
-> Súbor `.env` je v `.gitignore`, takže sa neodovzdáva do repozitára.
-
-### 3. Spustenie aplikácie
-
-```bash
+git clone https://github.com/PavolLukacka/RYSTATS2.git
+cd RYSTATS2/SocialStrats
 dotnet run --project SocialStrats
 ```
 
-Aplikácia bude dostupná na:
-- HTTP: `http://localhost:5295`
-- HTTPS: `https://localhost:7043`
+Potom otvorte `http://localhost:5295`.
 
----
+## Štruktúra
 
-## Premenné prostredia
-
-| Premenná | Povinná | Predvolená hodnota | Popis |
-|---|---|---|---|
-| `OPENAI_API_KEY` | Nie* | - | OpenAI API kľúč pre AI plánovač výletu. |
-| `OPENAI_MODEL` | Nie | `gpt-4o-mini` | Model použitý pre AI asistenta. |
-
-> *Bez `OPENAI_API_KEY` funguje vyhľadávanie letov, mapa, kalendár, uložené lety aj export. Vypnutý bude iba AI chat asistent.
-
----
-
-## API endpointy
-
-Všetky endpointy sú chránené limitom **60 požiadaviek za minútu na jednu IP adresu**.
-
-### `GET /api/ryanair/search`
-
-Hlavný vyhľadávací endpoint. Prejde trasy z vybraného odletového letiska a vráti najlepšie nájdené lety zoradené podľa ceny.
-
-| Parameter | Typ | Povinný | Popis |
-|---|---|---|---|
-| `origin` | string | Áno | IATA kód odletového letiska, napríklad `BTS`, `STN`, `DUB`. |
-| `month` | string | Áno | Mesiac cesty vo formáte `YYYY-MM`. |
-| `currency` | string | Nie | Mena. Predvolená hodnota je `EUR`. |
-| `maxBudget` | int | Nie | Maximálna cena. Predvolená hodnota je `150`. |
-| `maxDeals` | int | Nie | Maximálny počet výsledkov. Predvolená hodnota je `30`. |
-| `lang` | string | Nie | Jazyk názvov letísk. Predvolená hodnota je `en`. |
-
-**Príklad:**
-```
-GET /api/ryanair/search?origin=BTS&month=2025-06&currency=EUR&maxBudget=120&maxDeals=40
-```
-
----
-
-### `GET /api/ryanair/calendar`
-
-Vráti denné ceny pre konkrétnu trasu a mesiac. Používa sa v kalendári cien a v modálnom okne pre spiatočný let.
-
-| Parameter | Typ | Povinný | Popis |
-|---|---|---|---|
-| `origin` | string | Áno | IATA kód odletového letiska. |
-| `destination` | string | Áno | IATA kód príletového letiska. |
-| `month` | string | Áno | Mesiac vo formáte `YYYY-MM`. |
-| `currency` | string | Nie | Mena. Predvolená hodnota je `EUR`. |
-
-**Príklad:**
-```
-GET /api/ryanair/calendar?origin=BTS&destination=BCN&month=2025-06&currency=EUR
-```
-
----
-
-### `GET /api/ryanair/cheapest`
-
-Vráti najlacnejšiu cenu pre jednu konkrétnu trasu v danom mesiaci.
-
-| Parameter | Typ | Povinný | Popis |
-|---|---|---|---|
-| `origin` | string | Áno | IATA kód odletového letiska. |
-| `destination` | string | Áno | IATA kód príletového letiska. |
-| `month` | string | Áno | Mesiac vo formáte `YYYY-MM`. |
-| `currency` | string | Nie | Mena. Predvolená hodnota je `EUR`. |
-
----
-
-### `GET /api/ryanair/airports`
-
-Vráti zoznam aktívnych Ryanair letísk vrátane súradníc a krajiny.
-
-| Parameter | Typ | Povinný | Popis |
-|---|---|---|---|
-| `lang` | string | Nie | Jazyk odpovede. Predvolená hodnota je `en`. |
-
----
-
-### `GET /api/ryanair/routes/{origin}`
-
-Vráti všetky destinácie, do ktorých Ryanair lieta z vybraného odletového letiska.
-
-| Parameter | Typ | Povinný | Popis |
-|---|---|---|---|
-| `origin` | string | Áno | IATA kód odletového letiska v URL ceste. |
-| `lang` | string | Nie | Jazyk odpovede. Predvolená hodnota je `en`. |
-
----
-
-### `POST /api/agent/chat`
-
-Endpoint pre AI plánovač výletu. Prijíma históriu konverzácie a cestovný kontext. Vráti odpoveď asistenta a krátky zoznam odporúčaných letov.
-
-**Telo požiadavky:**
-```json
-{
-  "messages": [
-    { "role": "user", "content": "I want a beach trip under €120 from BTS in June" }
-  ],
-  "travelContext": {
-    "origin": "BTS",
-    "month": "2025-06",
-    "currency": "EUR",
-    "maxBudget": 120,
-    "maxDeals": 10,
-    "destinationIdea": "beach",
-    "maxDistanceKm": 2000,
-    "preferWeekend": false,
-    "onlyHotDeals": false
-  }
-}
-```
-
-**Odpoveď:**
-```json
-{
-  "status": "ready-with-deals",
-  "assistantMessage": { "role": "assistant", "content": "..." },
-  "travelContext": { ... },
-  "travelBrief": "origin BTS, month 2025-06, budget up to 120 EUR",
-  "missingFields": [],
-  "suggestedReplies": ["Show weekend only", "Find best €/km"],
-  "dealShortlist": [
-    {
-      "destination": "AGP",
-      "destinationName": "Malaga",
-      "date": "2025-06-14",
-      "price": 89.99,
-      "currency": "EUR",
-      "distanceKm": 2150,
-      "pricePerKm": 0.0418,
-      "reason": "smart value: price fits, distance within range",
-      "isAlternative": false
-    }
-  ]
-}
-```
-
----
-
-## Cacheovanie
-
-| Dáta | Platnosť cache |
+| Súbor | Obsah |
 |---|---|
-| Katalóg letísk | 12 hodín |
-| Trasy pre odletové letisko | 6 hodín |
-| Najlacnejšie ceny pre konkrétnu trasu | 20 minút |
-| Dostupnosť rezervácie | 30 minút |
-| Kalendár cien | 20 minút |
+| `Program.cs` | Nastavenie servera, tri API endpointy a kontrola vstupov |
+| `Ryanair.cs` | Komunikácia s Ryanairom, cache a výpočet dĺžky letu |
+| `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
+| `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
 
-Cache je uložená iba v pamäti aplikácie. Po reštarte servera sa vymaže.
+Mapa používa Leaflet a hranice z Natural Earth.
 
----
+## API
 
-## Jazyková podpora
+Limit je 120 požiadaviek za minútu na jedného návštevníka.
 
-Rozhranie je dostupné v troch jazykoch: angličtina, slovenčina a nemčina. Aktívny jazyk sa vyberá v tomto poradí:
+| Endpoint | Parametre |
+|---|---|
+| `GET /api/airports` | `lang` |
+| `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `currency`, `lang` |
+| `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `currency` |
 
-1. Cookie (`ss_lang`)
-2. Query string (`?culture=sk`)
-3. Hlavička prehliadača `Accept-Language`
+Letiská sa pamätajú 12 hodín, ceny 15 minút.
 
-**Podporované kódy:** `en` (angličtina), `sk` (slovenčina), `de` (nemčina)
+## Obmedzenia
 
-Prepnutie jazyka je možné cez:
-
-```
-/SetLanguage?culture=sk&returnUrl=/
-```
-
----
-
-## Ako funguje vyhľadávač letov
-
-1. Aplikácia načíta katalóg Ryanair letísk a uloží ho do cache na 12 hodín.
-2. Pre zvolené odletové letisko načíta dostupné trasy a uloží ich do cache na 6 hodín.
-3. Pre každú destináciu zavolá Ryanair `cheapestPerDay` API a zistí najlacnejší let vo vybranom mesiaci.
-4. Výsledky filtruje podľa `maxBudget`.
-5. Vzdialenosť medzi letiskami počíta pomocou Haversine vzorca.
-6. Výsledky vracia zoradené podľa ceny a dopĺňa aj hodnotu ceny za kilometer.
-
-> **Poznámka:** Aplikácia používa neoficiálne verejné API Ryanair. Projekt nie je prepojený so spoločnosťou Ryanair a Ryanair ho nepodporuje. Endpointy sa môžu zmeniť alebo prestať fungovať.
-
----
-
-## Známe obmedzenia
-
-- **Jedno odletové letisko naraz** - vyhľadávanie prebieha vždy z jedného zvoleného letiska.
-- **Hlavné vyhľadávanie je jednosmerné** - spiatočné lety sa riešia samostatne cez Return modal.
-- **Bez používateľských účtov** - uložené lety sú iba v `localStorage` prehliadača a nesynchronizujú sa medzi zariadeniami.
-- **Iba Ryanair** - aplikácia momentálne nepokrýva iné letecké spoločnosti.
-- **Neoficiálne API** - Ryanair môže endpointy zmeniť, obmedziť alebo dočasne blokovať. Aplikácia preto používa cache, retry logiku a obmedzenie počtu požiadaviek.
-
----
+- Dáta sú z verejného, ale neoficiálneho API Ryanairu. Môže sa kedykoľvek zmeniť alebo prestať fungovať.
+- Ceny sú pre jedného dospelého s malou batožinou. Konečnú cenu určuje Ryanair pri rezervácii.
+- Hľadanie ukáže pre každé miesto najlacnejší termín. Ostatné dni sú v kalendári.
+- Projekt nie je spojený s Ryanairom.
 
 ## Licencia
 
@@ -679,7 +408,7 @@ Otvoriť: `http://localhost:5303`
 
 ---
 
-V adresári RYSTATS2V\SocialStrats\SocialStrats sú dve súbory ktoré dokumentuju môj prínos AI chatbot (AGENT_CHATBOT_DOCUMENTATION, AI_AGENT_HANDOFF_SK).
+V adresári docs\archive sú dva súbory ktoré dokumentuju môj prínos AI chatbot (AGENT_CHATBOT_DOCUMENTATION, AI_AGENT_HANDOFF_SK).
 
 ---
 

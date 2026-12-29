@@ -1,1 +1,7 @@
 SocialStrats/SocialStrats/.env
+
+bin/
+obj/
+.vs/
+.idea/
+*.user

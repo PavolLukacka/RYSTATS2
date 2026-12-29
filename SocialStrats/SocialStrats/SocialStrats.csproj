@@ -6,10 +6,4 @@
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
 
-    <ItemGroup>
-      <Compile Update="Pages\Index.sk.cshtml.cs">
-        <DependentUpon>Index.sk.cshtml</DependentUpon>
-      </Compile>
-    </ItemGroup>
-
 </Project>
