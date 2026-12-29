@@ -57,7 +57,8 @@ api.MapGet("/airports", async (string? lang, Ryanair ryanair, CancellationToken 
     (await ryanair.AirportsAsync(lang, ct)).Values.OrderBy(a => a.Name));
 
 api.MapGet("/fares", async (string from, string start, string end, string? trip, int? nightsMin, int? nightsMax,
-    string? outDays, string? backDays, string? currency, string? lang, Ryanair ryanair, CancellationToken ct) =>
+    string? outDays, string? backDays, string? backBy, string? outTakeOff, string? outLand, string? backTakeOff, string? backLand,
+    string? currency, string? lang, Ryanair ryanair, CancellationToken ct) =>
 {
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
     var first = Input.Date(start);
@@ -70,15 +71,22 @@ api.MapGet("/fares", async (string from, string start, string end, string? trip,
     if (origins.Length is 0 or > 4) throw new BadInput("Pick 1 to 4 departure airports.");
 
     var min = Math.Clamp(nightsMin ?? 2, 1, 30);
-    var query = new FareQuery(first, last, trip == "return", min, Math.Clamp(nightsMax ?? 5, min, 30),
-        Input.Days(outDays), Input.Days(backDays), Input.Currency(currency));
+    var most = Math.Clamp(nightsMax ?? 5, min, 30);
+    var home = string.IsNullOrEmpty(backBy) ? last.AddDays(most) : Input.Date(backBy);
+    if (home < first) throw new BadInput("The return has to be after the departure.");
+    var query = new FareQuery(first, last, home, trip == "return", min, most, Input.Days(outDays), Input.Days(backDays), Input.Currency(currency),
+        new LegTimes(Input.Span(outTakeOff), Input.Span(outLand)), new LegTimes(Input.Span(backTakeOff), Input.Span(backLand)));
 
     var perOrigin = await Task.WhenAll(origins.Select(o => ryanair.FaresAsync(o, query, lang, ct)));
     return Results.Ok(perOrigin.SelectMany(f => f).OrderBy(f => f.Price));
 });
 
-api.MapGet("/calendar", async (string from, string to, string month, string? currency, Ryanair ryanair, CancellationToken ct) =>
-    await ryanair.CalendarAsync(Input.Iata(from), Input.Iata(to), Input.Date(month + "-01"), Input.Currency(currency), ct));
+api.MapGet("/calendar", async (string from, string to, string month, string? takeOff, string? land, string? currency, Ryanair ryanair, CancellationToken ct) =>
+    await ryanair.CalendarAsync(Input.Iata(from), Input.Iata(to), Input.Date(month + "-01"), Input.Currency(currency),
+        new LegTimes(Input.Span(takeOff), Input.Span(land)), ct));
+
+api.MapGet("/flights", async (string from, string to, string date, string? currency, Ryanair ryanair, CancellationToken ct) =>
+    await ryanair.FlightsAsync(Input.Iata(from), Input.Iata(to), Input.Date(date), Input.Currency(currency), ct));
 
 app.Run();
 
@@ -100,6 +108,18 @@ static class Input
 
     public static string Currency(string? value) =>
         Currencies.FirstOrDefault(c => c.Equals(value, StringComparison.OrdinalIgnoreCase)) ?? "EUR";
+
+    /// <summary>Reads a span such as "0600-1200". Empty means any time.</summary>
+    public static Span Span(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return global::Span.Any;
+        var parts = value.Split('-');
+        if (parts.Length == 2 && Minute(parts[0]) is { } a && Minute(parts[1]) is { } b && a < b) return new Span(a, b);
+        throw new BadInput("Times look like 0600-1200.");
+
+        static int? Minute(string s) => s.Length == 4 && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+                                        && n / 100 <= 24 && n % 100 < 60 && n <= 2400 ? n / 100 * 60 + n % 100 : null;
+    }
 
     public static string Days(string? value) => string.Join(',', (value ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

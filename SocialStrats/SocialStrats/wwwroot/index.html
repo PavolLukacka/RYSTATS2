@@ -4,34 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SocialStrats</title>
-<meta name="description" content="See everywhere Ryanair can take you for your budget, on one map.">
-<meta name="theme-color" content="#1a73e8">
+<meta name="description" content="See everywhere Ryanair can take you for your budget, at the times that suit you.">
+<meta name="theme-color" content="#25224f">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="side" id="side">
-  <form class="card" id="search" autocomplete="off">
-    <a class="brand" href="./"><img src="logo.svg" alt="" width="32" height="32">SocialStrats</a>
-    <div class="trips" id="trip" role="radiogroup" data-label="trip"></div>
-    <div class="way">
-      <span class="ring" aria-hidden="true"></span>
-      <div class="box from" id="chips">
-        <input id="airport" role="combobox" aria-expanded="false" aria-controls="airports" aria-autocomplete="list" data-label="from">
-        <ul class="options" id="airports" role="listbox" hidden></ul>
-      </div>
-      <span class="dots" aria-hidden="true"></span>
-      <svg class="pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.200 7 13 7 13s7-7.800 7-13a7 7 0 0 0-7-7zm0 9.500a2.500 2.500 0 1 1 0-5 2.500 2.500 0 0 1 0 5z"/></svg>
-      <div class="box"><input type="search" id="q" data-label="to"></div>
+<main class="mapWrap"><div id="map"></div></main>
+<div class="shell">
+  <form class="bar" id="search" autocomplete="off">
+    <a class="brand" href="./"><img src="logo.svg" alt="" width="36" height="36"><span>SocialStrats</span></a>
+    <div class="seg from">
+      <label for="airport" data-t="from"></label>
+      <div class="chips" id="chips"><input id="airport" role="combobox" aria-expanded="false" aria-controls="airports" aria-autocomplete="list"></div>
+      <ul class="pop options" id="airports" role="listbox" hidden></ul>
     </div>
-    <div id="near"></div>
+    <div class="seg to"><label for="q" data-t="to"></label><input type="search" id="q"></div>
+    <div class="seg"><button type="button" class="open" data-pop="whenPop" aria-expanded="false"><span data-t="when"></span><b id="whenText"></b></button><div class="pop" id="whenPop" hidden></div></div>
+    <div class="seg"><button type="button" class="open" data-pop="tripPop" aria-expanded="false"><span data-t="trip"></span><b id="tripText"></b></button><div class="pop" id="tripPop" hidden></div></div>
+    <div class="seg"><button type="button" class="open" data-pop="timePop" aria-expanded="false"><span data-t="times"></span><b id="timeText"></b></button><div class="pop wide" id="timePop" hidden></div></div>
+    <div class="tools">
+      <button type="button" id="savedButton" aria-pressed="false"></button>
+      <select id="currency" data-label="currency"></select>
+      <select id="lang" data-label="language"><option value="en">EN</option><option value="sk">SK</option><option value="de">DE</option></select>
+    </div>
   </form>
   <section class="panel" id="panel">
     <div id="listView">
@@ -39,35 +42,16 @@
         <p class="reach" id="reach" aria-live="polite"></p>
         <div class="bars" id="bars" aria-hidden="true"></div>
         <input type="range" id="max" min="0" step="1">
+        <div class="sorts"><select id="sort" data-label="sort"></select><select id="country" data-label="country"></select></div>
       </div>
       <h2 id="savedTitle" hidden></h2>
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
-      <p class="foot"><span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a></p>
+      <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a></p>
     </div>
     <article id="detail" hidden></article>
   </section>
-  <button type="button" class="fold" id="fold" aria-controls="panel"></button>
 </div>
-<div class="bar">
-  <div class="pills">
-    <select id="when" data-label="when"></select>
-    <select id="nights" data-label="stay"></select>
-    <select id="country" data-label="country"></select>
-    <select id="sort" data-label="sort"></select>
-  </div>
-  <div class="pills">
-    <button type="button" id="savedButton" aria-pressed="false"></button>
-    <select id="currency" data-label="currency"></select>
-    <select id="lang" data-label="language">
-      <option value="en">English</option><option value="sk">Slovenčina</option><option value="de">Deutsch</option>
-    </select>
-  </div>
-</div>
-<main class="mapWrap">
-  <div id="map"></div>
-  <p class="key" id="key"></p>
-</main>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>

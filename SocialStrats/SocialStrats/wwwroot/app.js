@@ -25,18 +25,59 @@ const now = new Date();
 const today = iso(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())));
 const LAST_MONTH = addMonths(today.slice(0, 7), 11);
 
+const phone = matchMedia('(max-width: 760px)');
+
 /* ---------- State ---------- */
-const TRIPS = ['return', 'weekend', 'oneway'];
-const STAYS = ['1-3', '2-5', '4-7', '7-10', '10-14'];
 const SORTS = ['price', 'date', 'time', 'value'];
 const CURRENCIES = ['EUR', 'GBP', 'USD', 'CZK', 'PLN', 'HUF', 'CHF', 'SEK'];
-const defaults = { from: ['BTS'], trip: 'return', when: '3', stay: '2-5', currency: 'EUR', sort: 'price' };
+const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const DAY = 1440, MAX_NIGHTS = 21;
+const TIMES = ['outOff', 'outLand', 'backOff', 'backLand'];   // each is [from, to] in minutes, or null for any time
+const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], outDays: [], backDays: [], outOff: null, outLand: null, backOff: null, backLand: null, currency: 'EUR', sort: 'price' };
 
 const params = new URLSearchParams(location.search);
-const state = clean({ ...defaults, ...store.get('ss2-search', {}), ...Object.fromEntries(params), ...(params.has('from') && { from: params.get('from').split(',') }) });
+const state = clean({ ...defaults, ...(params.has('from') ? fromLink(params) : store.get('ss3-search', {})) });
 let lang = [params.get('lang'), store.get('ss2-lang'), ...(navigator.languages || []).map(l => l.slice(0, 2)), 'en'].find(l => l in TEXT);
 let saved = store.get('ss2-saved', []);
 if (!Array.isArray(saved)) saved = [];
+
+/** Drops anything unexpected from an old save or an edited link. */
+function clean(s) {
+  const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
+  const list = v => (Array.isArray(v) ? v : []);
+  const from = [...new Set(list(s.from).map(c => String(c).toUpperCase()).filter(c => /^[A-Z]{3}$/.test(c)))].slice(0, 4);
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(s.when) && s.when >= today.slice(0, 7) && s.when <= LAST_MONTH;
+  const dates = /^(\d{4}-\d\d-\d\d)_(\d{4}-\d\d-\d\d)$/.exec(s.when);
+  const exact = dates && !dates.slice(1).some(d => isNaN(day(d))) && dates[1] >= today && dates[2] >= dates[1] && dates[2].slice(0, 7) <= LAST_MONTH;
+  const days = v => [...new Set(list(v).map(Number).filter(d => d >= 1 && d <= 7))].sort();
+  const span = v => { const [a, b] = list(v).map(Number); return a >= 0 && b <= DAY && a < b && (a > 0 || b < DAY) ? [a, b] : null; };
+  const [n1, n2] = list(s.nights).map(Number);
+  return {
+    from, trip: pick(s.trip, ['return', 'oneway'], 'return'), when: month || exact ? s.when : pick(String(s.when), ['3', '6'], '3'),
+    nights: n1 >= 1 && n2 >= n1 && n2 <= MAX_NIGHTS ? [n1, n2] : [...defaults.nights], outDays: days(s.outDays), backDays: days(s.backDays),
+    ...Object.fromEntries(TIMES.map(k => [k, span(s[k])])),
+    currency: pick(s.currency, CURRENCIES, 'EUR'), sort: pick(s.sort, SORTS, 'price'),
+  };
+}
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
+const spanText = v => (v ? v.map(hhmm).join('-') : '');
+function fromLink(p) {
+  const list = (k, sep) => (p.get(k) || '').split(sep).filter(Boolean);
+  const s = { from: list('from', ','), nights: p.has('nights') ? list('nights', '-') : defaults.nights, outDays: list('outDays', ''), backDays: list('backDays', '') };
+  for (const k of ['trip', 'when', 'currency', 'sort']) if (p.has(k)) s[k] = p.get(k);
+  for (const k of TIMES) if (p.has(k)) s[k] = list(k, '-').map(x => Number(x.slice(0, 2)) * 60 + Number(x.slice(2)));
+  return s;
+}
+function toLink() {
+  const q = { from: state.from.join(','), trip: state.trip, when: state.when, currency: state.currency };
+  if (state.trip === 'return') q.nights = state.nights.join('-');
+  if (state.outDays.length) q.outDays = state.outDays.join('');
+  if (state.trip === 'return' && state.backDays.length) q.backDays = state.backDays.join('');
+  for (const k of activeTimes()) q[k] = spanText(state[k]);
+  return '?' + new URLSearchParams(q);
+}
+/** The time limits that apply now. Return times do not count on a one-way trip. */
+const activeTimes = () => TIMES.filter(k => state[k] && (state.trip === 'return' || k.startsWith('out')));
 
 let airports = new Map();
 let places = [];          // one entry per destination: { key, fares: [cheapest first] }
@@ -45,17 +86,6 @@ let max = null;           // highest price; null means no limit
 let open = null;          // the trip shown in detail
 let showSaved = false;
 let checks = new Map();   // saved trip id -> current price, or null when gone
-
-/** Drops anything unexpected from an old save or an edited link. */
-function clean(s) {
-  const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
-  const from = [...new Set((Array.isArray(s.from) ? s.from : []).map(c => String(c).toUpperCase()).filter(c => /^[A-Z]{3}$/.test(c)))].slice(0, 4);
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(s.when) && s.when >= today.slice(0, 7) && s.when <= LAST_MONTH;
-  return {
-    from, trip: pick(s.trip, TRIPS, defaults.trip), when: month ? s.when : pick(String(s.when), ['3', '6'], defaults.when),
-    stay: pick(s.stay, STAYS, defaults.stay), currency: pick(s.currency, CURRENCIES, defaults.currency), sort: pick(s.sort, SORTS, defaults.sort),
-  };
-}
 
 /* ---------- Language and formatting ---------- */
 const t = (key, vars = {}) => (TEXT[lang][key] ?? TEXT.en[key]).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
@@ -75,6 +105,9 @@ const nights = n => {
   return t(form in TEXT[lang] ? form : 'nights_other', { n });
 };
 const clock = s => s.slice(11, 16);
+const time = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const times = v => (!v ? t('anyTime') : v[0] === 0 ? t('before', { x: time(v[1]) }) : v[1] === DAY ? t('after', { x: time(v[0]) }) : `${time(v[0])} – ${time(v[1])}`);
+const weekday = (n, width = 'short') => new Intl.DateTimeFormat(locale(), { weekday: width, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, n)));
 const duration = m => (m == null ? '' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`);
 const cityOf = code => airports.get(code)?.name ?? code;
 
@@ -85,6 +118,7 @@ async function api(path, query, signal) {
   return r.json();
 }
 function range() {
+  if (state.when.includes('_')) { const [start, end] = state.when.split('_'); return { start, end, backBy: end }; }
   if (state.when.length === 7) return { start: state.when + '-01', end: addDays(addMonths(state.when, 1) + '-01', -1) };
   return { start: today, end: iso(new Date(Date.UTC(now.getFullYear(), now.getMonth() + Number(state.when), now.getDate()))) };
 }
@@ -93,18 +127,17 @@ let searching;
 async function search() {
   searching?.abort();
   const mine = (searching = new AbortController());
-  store.set('ss2-search', state);
-  history.replaceState(null, '', '?' + new URLSearchParams({ ...state, from: state.from.join(',') }));
+  store.set('ss3-search', state);
+  history.replaceState(null, '', toLink());
+  summaries();
   closeDetail(false);
-  max = null; places = [];
+  max = null; places = []; showSaved = false;
   if (!state.from.length) { status = 'empty'; return render(true); }
   status = 'loading';
   render(true);
-  const { start, end } = range();
-  const [nightsMin, nightsMax] = state.stay.split('-');
-  const query = { from: state.from.join(','), start, end, trip: state.trip === 'oneway' ? 'oneway' : 'return', currency: state.currency, lang };
-  Object.assign(query, state.trip === 'weekend'
-    ? { nightsMin: 1, nightsMax: 4, outDays: 'THURSDAY,FRIDAY,SATURDAY', backDays: 'SUNDAY,MONDAY' } : { nightsMin, nightsMax });
+  const days = list => list.map(d => WEEKDAYS[d - 1]).join(',');
+  const query = { from: state.from.join(','), ...range(), trip: state.trip, currency: state.currency, lang, outDays: days(state.outDays), outTakeOff: spanText(state.outOff), outLand: spanText(state.outLand) };
+  if (state.trip === 'return') Object.assign(query, { nightsMin: state.nights[0], nightsMax: state.nights[1], backDays: days(state.backDays), backTakeOff: spanText(state.backOff), backLand: spanText(state.backLand) });
   try {
     const fares = await api('fares', query, mine.signal);
     const byPlace = new Map();
@@ -122,6 +155,9 @@ async function search() {
   render(true);
   fit();
 }
+let waiting;
+/** Used while someone is still choosing days or dragging a slider. */
+function searchSoon() { summaries(); clearTimeout(waiting); waiting = setTimeout(search, 450); }
 
 /* ---------- Search bar ---------- */
 function fillSelect(select, options, value) {
@@ -132,43 +168,111 @@ function labels() {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-t]').forEach(n => (n.textContent = t(n.dataset.t)));
   document.querySelectorAll('[data-label]').forEach(n => n.setAttribute('aria-label', t(n.dataset.label)));
-  tripTabs();
-  fillSelect($('when'), [['3', t('next3')], ['6', t('next6')], ...Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i)).map(m => [m, monthName(m)])], state.when);
-  fillSelect($('nights'), STAYS.map(v => { const [a, b] = v.split('-'); return [v, t('nightsRange', { a, b })]; }), state.stay);
   fillSelect($('sort'), [['price', t('byPrice')], ['date', t('byDate')], ['time', t('byTime')], ['value', t('byValue')]], state.sort);
   fillSelect($('currency'), CURRENCIES.map(c => [c, c]), state.currency);
   $('lang').value = lang;
   $('q').placeholder = t('anywhere');
-  foldLabel();
   $('max').setAttribute('aria-label', t('maxPrice'));
-  $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').replaceChildren(el('b', {}, t('green')), ' ' + t('key'));
-  $('nights').hidden = state.trip !== 'return';
-  chips();
+  $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').textContent = `${t('green')} ${t('key')}`;
+  chips(); summaries(); whenPop(); tripPop(); timePop();
 }
-const TRIP_ICONS = {
-  return: '<path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/>',
-  weekend: '<path d="M4 6h16v14H4zM4 10.500h16M8 3v4m8-4v4m-3.500 7h3.500v2.500h-3.500z"/>',
-  oneway: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
-};
-function tripTabs() {
-  $('trip').replaceChildren(...TRIPS.map(v => {
-    const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(v === state.trip), tabIndex: v === state.trip ? 0 : -1, onclick: () => setTrip(v) });
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${TRIP_ICONS[v]}</svg>`;
-    b.append(t(v));
+function summaries() {
+  const { when } = state, days = state.outDays.map(d => weekday(d)).join(', ');
+  const span = when.includes('_') ? when.split('_').map(d => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(day(d))).join(' – ') : when.length === 7 ? monthName(when) : t('next' + when);
+  $('whenText').textContent = days ? `${span}, ${days}` : span;
+  const [a, b] = state.nights;
+  $('tripText').textContent = state.trip === 'oneway' ? t('oneway') : `${t('return')}, ${a === b ? nights(a) : `${a} – ${nights(b)}`}`;
+  const on = activeTimes();
+  $('timeText').textContent = on.length ? `${t(on[0].endsWith('Off') ? 'takeOff' : 'landing')} ${times(state[on[0]])}${on.length > 1 ? ` +${on.length - 1}` : ''}` : t('anyTime');
+}
+
+/* Popovers */
+function openPop(id) {
+  document.querySelectorAll('.open').forEach(b => {
+    const on = b.dataset.pop === id && $(id).hidden, pop = $(b.dataset.pop);
+    pop.hidden = !on; b.setAttribute('aria-expanded', String(on));
+    pop.style.translate = '';
+    if (on && !phone.matches) { const over = pop.getBoundingClientRect().right - innerWidth + 16; if (over > 0) pop.style.translate = `${-over}px 0`; }
+  });
+}
+const choice = (text, on, act) => el('button', { type: 'button', 'aria-pressed': String(on), onclick: act }, text);
+/** Redraws a popover after a choice and keeps the keyboard where it was. */
+function again(draw, id) {
+  const at = [...$(id).querySelectorAll('button, input')].indexOf(document.activeElement);
+  draw();
+  $(id).querySelectorAll('button, input')[at]?.focus({ preventScroll: true });
+}
+function whenPop() {
+  const set = change => { Object.assign(state, change); again(whenPop, 'whenPop'); tripPop(); searchSoon(); };
+  const months = Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i));
+  const isReturn = state.trip === 'return', exact = state.when.includes('_') ? state.when.split('_') : ['', ''];
+  const dateField = (label, i) => {
+    const input = el('input', { type: 'date', min: i ? exact[0] || today : today, max: addDays(addMonths(LAST_MONTH, 1) + '-01', -1), value: exact[i] });
+    input.addEventListener('change', () => {
+      const [a, b] = [...$('whenPop').querySelectorAll('input[type=date]')];
+      b.min = a.value || today;
+      if (a.value && b.value && a.value >= today && b.value >= a.value) set({ when: `${a.value}_${b.value}` });
+    });
+    return el('label', {}, t(label), input);
+  };
+  const week = key => el('div', { className: 'opts week', role: 'group', 'aria-label': t(key === 'outDays' ? 'leaveOn' : 'backOn') }, ...WEEKDAYS.map((_, i) => {
+    const d = i + 1, on = state[key].includes(d), b = choice(weekday(d), on, () => set({ [key]: on ? state[key].filter(x => x !== d) : [...state[key], d].sort() }));
+    b.setAttribute('aria-label', weekday(d, 'long'));
     return b;
   }));
+  const weekends = isReturn && state.outDays.join('') === '456' && state.backDays.join('') === '17';
+  $('whenPop').replaceChildren(
+    el('div', { className: 'opts two' }, ...['3', '6'].map(v => choice(t('next' + v), state.when === v, () => set({ when: v })))),
+    el('div', { className: 'opts four' }, ...months.map(m => choice(new Intl.DateTimeFormat(locale(), { month: 'short', timeZone: 'UTC' }).format(day(m + '-01')), state.when === m, () => set({ when: m })))),
+    el('h3', {}, t('exact')), el('div', { className: 'dates' }, dateField('leaveFrom', 0), dateField(isReturn ? 'backByLabel' : 'latest', 1)),
+    el('h3', {}, t('leaveOn')), week('outDays'),
+    ...(isReturn ? [el('h3', {}, t('backOn')), week('backDays'),
+      el('div', { className: 'opts two' }, choice(t('weekends'), weekends, () => set({ outDays: [4, 5, 6], backDays: [1, 7], nights: [1, 4] })), choice(t('anyDay'), !state.outDays.length && !state.backDays.length, () => set({ outDays: [], backDays: [] }))),
+      el('p', { style: 'margin-top:8px' }, t('weekendNote'))] : []));
 }
-function setTrip(v) {
-  state.trip = v; showSaved = false;
-  tripTabs(); $('nights').hidden = v !== 'return';
-  $('trip').querySelector('[aria-checked=true]').focus();
-  search();
+/** A slider with two ends. draw() gets both values while dragging, done() when the hand lets go. */
+function dual(cls, [a, b], [low, high, step], names, text, draw, done) {
+  const make = (v, name) => el('input', { type: 'range', min: low, max: high, step, value: v, 'aria-label': name });
+  const box = el('div', { className: cls }), from = make(a, names[0]), to = make(b, names[1]);
+  const paint = () => {
+    const p = (from.value - low) / (high - low), q = (to.value - low) / (high - low);
+    for (const [k, v] of Object.entries({ '--a': p * 100 + '%', '--b': q * 100 + '%', '--p': p, '--q': q })) box.style.setProperty(k, v);
+    from.style.zIndex = p > 0.5 ? 2 : 1; to.style.zIndex = p > 0.5 ? 1 : 2;     // both ends stay reachable at the edges
+    from.setAttribute('aria-valuetext', text(+from.value)); to.setAttribute('aria-valuetext', text(+to.value));
+    draw([+from.value, +to.value], box);
+  };
+  const gap = low ? 0 : 60;                                                   // a time window is at least an hour
+  from.addEventListener('input', () => { if (+from.value > to.value - gap) from.value = to.value - gap; paint(); });
+  to.addEventListener('input', () => { if (+to.value < +from.value + gap) to.value = +from.value + gap; paint(); });
+  for (const n of [from, to]) n.addEventListener('change', () => done([+from.value, +to.value]));
+  box.append(el('div', { className: 'track' }), from, to);
+  paint();
+  return box;
 }
-function foldLabel() {
-  const folded = document.body.classList.contains('folded');
-  $('fold').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>';
-  $('fold').setAttribute('aria-label', t(folded ? 'showPanel' : 'hidePanel'));
-  $('fold').setAttribute('aria-expanded', String(!folded));
+function tripPop() {
+  const set = change => { Object.assign(state, change); again(tripPop, 'tripPop'); whenPop(); timePop(); searchSoon(); };
+  const count = el('p');
+  $('tripPop').replaceChildren(
+    el('div', { className: 'opts two' }, ...['return', 'oneway'].map(v => choice(t(v), state.trip === v, () => set({ trip: v })))),
+    ...(state.trip === 'return' ? [el('h3', {}, t('nightsAway')), count,
+      dual('dual', state.nights, [1, MAX_NIGHTS, 1], [t('nightsAway'), t('nightsAway')], nights, ([a, b]) => { count.textContent = a === b ? nights(a) : `${a} – ${nights(b)}`; },
+        v => { state.nights = v; whenPop(); searchSoon(); })] : []));
+}
+function timePop() {
+  const strip = key => {
+    const label = t(key.endsWith('Off') ? 'takeOff' : 'landing'), value = el('b');
+    return el('div', { className: 'skyRow' }, el('div', {}, el('span', {}, label), value),
+      dual('dual sky', state[key] ?? [0, DAY], [0, DAY, 30], [`${label}, ${t('after', { x: '' })}`, `${label}, ${t('before', { x: '' })}`], time, (v, box) => {
+        const any = v[0] === 0 && v[1] === DAY;
+        value.textContent = times(any ? null : v); box.classList.toggle('any', any);
+      }, v => { state[key] = v[0] === 0 && v[1] === DAY ? null : v; reset.hidden = !activeTimes().length; searchSoon(); }));
+  };
+  const hours = () => el('div', { className: 'hours', 'aria-hidden': 'true' }, ...[0, 6, 12, 18, 24].map(h => el('span', {}, `${h}:00`)));
+  const reset = el('button', { type: 'button', className: 'link', hidden: !activeTimes().length, onclick: () => { TIMES.forEach(k => (state[k] = null)); timePop(); searchSoon(); } }, t('resetTimes'));
+  $('timePop').replaceChildren(
+    el('p', {}, t('timeHint')),
+    el('h3', {}, t('outbound')), strip('outOff'), strip('outLand'), hours(),
+    ...(state.trip === 'return' ? [el('h3', {}, t('inbound')), strip('backOff'), strip('backLand'), hours()] : []), reset);
 }
 function kmBetween(a, b) {
   const r = x => (x * Math.PI) / 180;
@@ -184,37 +288,34 @@ function chips() {
   }
   input.placeholder = state.from.length < 4 ? t('addAirport') : '';
   input.disabled = state.from.length >= 4;
-  $('near').replaceChildren();
-  const home = airports.get(state.from[0]);
-  if (!home || state.from.length >= 4) return;
-  const [km, near] = [...airports.values()].filter(a => !state.from.includes(a.code)).map(a => [kmBetween(home, a), a]).sort((x, y) => x[0] - y[0])[0];
-  if (km < 200) $('near').append(el('button', { type: 'button', onclick: () => setFrom([...state.from, near.code]) }, t('nearby', { x: near.name, km: Math.round(km) })));
 }
 function setFrom(list) { state.from = list; chips(); search(); }
 
 let picked = 0;
 function suggest() {
-  const input = $('airport'), box = $('airports'), q = plain(input.value.trim());
+  const input = $('airport'), box = $('airports'), q = plain(input.value.trim()), home = airports.get(state.from[0]);
+  const others = [...airports.values()].filter(a => !state.from.includes(a.code));
   const score = a => {
     const names = [a.name, ...a.aliases].map(plain);
     return a.code.toLowerCase() === q ? 0 : names.some(n => n.startsWith(q)) ? 1 : names.some(n => n.includes(q)) ? 2 : plain(country(a.country)).startsWith(q) ? 3 : 9;
   };
-  const found = q ? [...airports.values()].filter(a => !state.from.includes(a.code)).map(a => [score(a), a]).filter(x => x[0] < 9)
-    .sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name)).slice(0, 30).map(x => x[1]) : [];
+  const near = q || !home ? [] : others.map(a => [kmBetween(home, a), a]).filter(x => x[0] < 300).sort((a, b) => a[0] - b[0]).slice(0, 5);
+  const found = q ? others.map(a => [score(a), a]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name)).slice(0, 30).map(x => x[1]) : near.map(x => x[1]);
   picked = Math.max(0, Math.min(picked, found.length - 1));
-  box.replaceChildren(...found.map((a, i) => el('li', { id: 'opt' + i, role: 'option', 'aria-selected': i === picked, onpointerdown: e => { e.preventDefault(); choose(a); } },
-    el('strong', {}, a.name), el('span', {}, a.code), el('span', {}, country(a.country)))));
+  const items = found.map((a, i) => el('li', { id: 'opt' + i, role: 'option', 'aria-selected': i === picked, onpointerdown: e => { e.preventDefault(); choose(a); } },
+    el('strong', {}, a.name), el('span', {}, a.code), el('span', {}, q ? country(a.country) : `${Math.round(near[i][0])} km`)));
+  box.replaceChildren(...(near.length ? [el('li', { className: 'title', role: 'presentation' }, t('nearList', { x: home.name }))] : []), ...items);
   if (q && !found.length) box.append(el('li', { className: 'empty' }, t('noAirport')));
-  box.hidden = !q;
+  box.hidden = !box.children.length || document.activeElement !== input;
   input.setAttribute('aria-expanded', String(!box.hidden));
   if (found.length) input.setAttribute('aria-activedescendant', 'opt' + picked); else input.removeAttribute('aria-activedescendant');
-  box.children[picked]?.scrollIntoView({ block: 'nearest' });
+  items[picked]?.scrollIntoView({ block: 'nearest' });
   return found;
 }
 function choose(a) { $('airport').value = ''; picked = 0; setFrom([...state.from, a.code]); suggest(); }
 
 /* ---------- List ---------- */
-const tripId = f => [f.from, f.to, f.out.departs.slice(0, 10), f.back?.departs.slice(0, 10) ?? '', f.currency].join('-');
+const tripId = f => [f.from, f.to, f.out.departs.slice(0, 16), f.back?.departs.slice(0, 16) ?? '', f.currency].join('-');
 const isSaved = f => saved.some(s => tripId(s) === tripId(f));
 function toggleSave(f) {
   const id = tripId(f), had = isSaved(f);
@@ -240,22 +341,20 @@ const visible = () => places.filter(p => matches(p) && within(p.fares[0])).sort(
   const x = a.fares[0], y = b.fares[0];
   return ({ date: () => x.out.departs.localeCompare(y.out.departs), time: () => (x.out.minutes ?? 1e4) - (y.out.minutes ?? 1e4), value: () => x.price / x.km - y.price / y.km })[state.sort]?.() || x.price - y.price;
 });
-function describe(f) {
-  return f.back ? `${date(f.out.departs)} – ${date(f.back.departs)}, ${nights(f.nights)}` : `${date(f.out.departs)}, ${clock(f.out.departs)}`;
-}
 /** Price at or under which a fare is in the cheapest quarter of what is on show. */
 function cheapLimit() {
   const prices = (showSaved ? saved : places.filter(matches).map(p => p.fares[0])).map(f => f.price).sort((a, b) => a - b);
   return prices[Math.floor((prices.length - 1) / 4)];
 }
 function row(f, change, cheap) {
-  const under = state.sort === 'value' && !showSaved ? t('per100', { p: money((f.price / f.km / (f.back ? 2 : 1)) * 100, f.currency) }) : duration(f.out.minutes);
-  const where = state.from.length > 1 || showSaved ? `${country(f.country)}, ${t('fromAirport', { x: cityOf(f.from) })}` : country(f.country);
+  const value = state.sort === 'value' && !showSaved ? `, ${t('per100', { p: money((f.price / f.km / (f.back ? 2 : 1)) * 100, f.currency) })}` : '';
+  const where = (state.from.length > 1 || showSaved ? `${country(f.country)}, ${t('fromAirport', { x: cityOf(f.from) })}` : country(f.country)) + value;
+  const leg = l => [el('span', {}, date(l.departs)), el('b', {}, `${clock(l.departs)} – ${clock(l.arrives)}`), el('span', {}, duration(l.minutes))];
   const li = el('li', { onmouseenter: () => hover(f.to), onmouseleave: () => hover(null) },
     el('button', { type: 'button', className: 'row', onclick: () => openDetail(f) },
-      el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price' + (f.price <= cheap ? ' low' : '') }, money(f.price, f.currency)),
-      el('small', {}, where), el('small', {}, under),
-      el('small', { className: 'dates' }, describe(f)), change ?? null),
+      el('span', { className: 'head' }, el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price' + (f.price <= cheap ? ' low' : '') }, money(f.price, f.currency))),
+      el('small', {}, where + (f.back ? `, ${nights(f.nights)}` : '')),
+      el('span', { className: 'legs' }, ...leg(f.out), ...(f.back ? leg(f.back) : [])), change ?? null),
     keepButton(f));
   li.dataset.to = f.to;
   return li;
@@ -267,7 +366,6 @@ function render(newResults = false) {
   $('savedButton').textContent = saved.length ? `${t('saved')} (${saved.length})` : t('saved');
   $('savedButton').setAttribute('aria-pressed', String(showSaved));
   const ready = status === 'ready' && places.length > 0;
-  $('country').hidden = $('sort').hidden = showSaved || !ready;
   $('budget').hidden = showSaved || !['loading', 'ready'].includes(status) || (status === 'ready' && !places.length);
   $('csv').hidden = showSaved ? !saved.length : !ready;
   $('share').hidden = showSaved;
@@ -288,7 +386,7 @@ function render(newResults = false) {
   } else if (status !== 'ready') {
     list.replaceChildren(note('failed', status === 'busy' ? 'busy' : 'failedHint', 'retry', start));
   } else if (!places.length) {
-    list.replaceChildren(note('none', 'noneHint'));
+    list.replaceChildren(activeTimes().length ? note('none', 'noneTimes', 'resetTimes', () => { TIMES.forEach(k => (state[k] = null)); timePop(); search(); }) : note('none', 'noneHint'));
   } else {
     const shown = visible();
     list.replaceChildren(...(shown.length ? shown.map(p => row(p.fares[0], null, cheapLimit())) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; render(); })]));
@@ -325,14 +423,14 @@ function priceChange(f) {
 async function checkSaved() {
   checks = new Map();
   render();
-  const dayPrice = async (from, to, leg, currency) => {
+  const flightPrice = async (from, to, leg, currency) => {
     if (leg.departs.slice(0, 10) < today) return null;
-    return (await calendar(from, to, leg.departs.slice(0, 7), currency)).find(d => d.date === leg.departs.slice(0, 10))?.price ?? null;
+    return (await flightsOn(from, to, leg.departs.slice(0, 10), currency)).find(x => x.departs.slice(0, 16) === leg.departs.slice(0, 16))?.price ?? null;
   };
   await Promise.all(saved.map(async f => {
     let price;
     try {
-      const legs = await Promise.all([dayPrice(f.from, f.to, f.out, f.currency), f.back ? dayPrice(f.to, f.from, f.back, f.currency) : 0]);
+      const legs = await Promise.all([flightPrice(f.from, f.to, f.out, f.currency), f.back ? flightPrice(f.to, f.from, f.back, f.currency) : 0]);
       price = legs.includes(null) ? null : legs[0] + legs[1];
     } catch { price = undefined; }
     checks.set(tripId(f), price);
@@ -342,24 +440,25 @@ async function checkSaved() {
 
 /* ---------- One trip ---------- */
 const calendars = new Map();
-function calendar(from, to, month, currency) {
-  const key = [from, to, month, currency].join();
+function ask(path, query) {
+  const key = path + JSON.stringify(query);
   if (!calendars.has(key)) {
-    const p = api('calendar', { from, to, month, currency });
+    const p = api(path, query);
     calendars.set(key, p);
     p.catch(() => calendars.delete(key));
     setTimeout(() => calendars.delete(key), 10 * 60e3);
   }
   return calendars.get(key);
 }
+const limits = side => (showSaved ? {} : { takeOff: spanText(state[side + 'Off']), land: spanText(state[side + 'Land']) });
+const flightsOn = (from, to, day, currency) => ask('flights', { from, to, date: day, currency });
 // On a phone the whole page scrolls; on a wide screen only the panel does.
-const phone = matchMedia('(max-width: 760px)');
 const scroller = () => (phone.matches ? document.scrollingElement : $('panel'));
 let listScroll = 0, listView = null;
 function openDetail(f) {
   if (!open) { listScroll = scroller().scrollTop; listView = map && [map.getCenter(), map.getZoom()]; }
   const other = places.find(p => p.key === f.to)?.fares.filter(x => !!x.back === !!f.back && x.currency === f.currency) ?? [];
-  open = { trip: f, options: other.some(x => x.from === f.from) ? other : [f], outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {} };
+  open = { trip: f, options: other.some(x => x.from === f.from) ? other : [f], outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {}, flights: {} };
   $('listView').hidden = true; $('detail').hidden = false;
   renderDetail(); loadMonths(); drawMap();
   frame([airports.get(f.from), f].filter(Boolean), 7);
@@ -378,28 +477,50 @@ function closeDetail(redraw = true) {
   $('list').querySelector(`[data-to="${to}"] .row`)?.focus({ preventScroll: true });
   hover(null);
 }
+const ends = (trip, side) => (side === 'out' ? [trip.from, trip.to] : [trip.to, trip.from]);
 async function loadMonths() {
   const mine = open;
-  const one = async (side, from, to, month) => {
-    if (!month || mine.days[side]?.month === month) return;
-    let days = null;
-    try { days = await calendar(from, to, month, mine.trip.currency); } catch { /* shown as failed below */ }
-    if (open === mine && month === (side === 'out' ? mine.outMonth : mine.backMonth)) { mine.days[side] = { month, days }; renderDetail(); }
-  };
-  await Promise.all([one('out', mine.trip.from, mine.trip.to, mine.outMonth), one('back', mine.trip.to, mine.trip.from, mine.backMonth)]);
+  const monthOf = side => (side === 'out' ? mine.outMonth : mine.backMonth);
+  await Promise.all(['out', 'back'].flatMap(side => {
+    const month = monthOf(side), [from, to] = ends(mine.trip, side), on = mine.trip[side]?.departs.slice(0, 10), jobs = [];
+    if (month && mine.days[side]?.month !== month) jobs.push((async () => {
+      let days = null;
+      try { days = await ask('calendar', { from, to, month, currency: mine.trip.currency, ...limits(side) }); } catch { /* shown as failed */ }
+      if (open === mine && month === monthOf(side)) { mine.days[side] = { month, days }; renderDetail(); }
+    })());
+    if (on && mine.flights[side]?.on !== on) jobs.push((async () => {
+      let list = [];
+      try { list = await flightsOn(from, to, on, mine.trip.currency); } catch { /* the chosen flight is still shown above */ }
+      if (open === mine && mine.trip[side]?.departs.startsWith(on)) { mine.flights[side] = { on, list }; renderDetail(); }
+    })());
+    return jobs;
+  }));
 }
-function pickDay(side, d) {
-  const old = open.trip;
-  const leg = { departs: d.departs, arrives: d.arrives, price: d.price, minutes: old[side]?.minutes ?? null, flight: '' };
-  const next = { ...old, [side]: leg };
-  if (side === 'out' && old.back !== undefined && open.backMonth && (!next.back || next.back.departs <= d.arrives)) {
+function pickFlight(side, d) {
+  const leg = { departs: d.departs, arrives: d.arrives, price: d.price, minutes: d.minutes ?? open.trip[side]?.minutes ?? null, flight: d.number ?? '' };
+  const next = { ...open.trip, [side]: leg };
+  if (side === 'out' && open.backMonth && (!next.back || next.back.departs <= d.arrives)) {
     next.back = null;                                  // the flight back would leave before you land
-    if (open.backMonth < d.date.slice(0, 7)) open.backMonth = d.date.slice(0, 7);
+    if (open.backMonth < d.departs.slice(0, 7)) open.backMonth = d.departs.slice(0, 7);
   }
   next.price = next.out.price + (next.back?.price ?? 0);
   next.nights = next.back ? nightsBetween(next.out.departs, next.back.departs) : null;
   open.trip = next;
   renderDetail(); loadMonths();
+}
+/** Every flight on the chosen day, so that a different hour is one press away. */
+function flightList(side) {
+  const chosen = open.trip[side], data = open.flights[side];
+  if (!chosen || data?.on !== chosen.departs.slice(0, 10) || data.list.length < 2) return [];
+  const fits = (key, at) => { const v = state[key], m = Number(at.slice(11, 13)) * 60 + Number(at.slice(14, 16)); return showSaved || !v || (m >= v[0] && m <= v[1]); };
+  return [el('div', { className: 'flights', role: 'group', 'aria-label': t('flightsOn', { x: date(data.on) }) }, ...data.list.map(f => {
+    const early = side === 'back' && f.departs <= open.trip.out.arrives, inTime = fits(side + 'Off', f.departs) && fits(side + 'Land', f.arrives);
+    const b = el('button', { type: 'button', disabled: f.price == null || early, 'aria-pressed': String(f.departs === chosen.departs), onclick: () => pickFlight(side, f) },
+      el('b', {}, `${clock(f.departs)} – ${clock(f.arrives)}`), el('b', {}, f.price == null ? t('soldOut') : money(f.price, open.trip.currency)),
+      el('small', {}, duration(f.minutes) + (inTime ? '' : `, ${t('outside').toLowerCase()}`)), el('small', {}, f.number));
+    b.dataset.day = side + f.departs;
+    return b;
+  }))];
 }
 function monthGrid(side) {
   const month = side === 'out' ? open.outMonth : open.backMonth, data = open.days[side], busy = data?.month !== month;
@@ -413,7 +534,7 @@ function monthGrid(side) {
   const count = nightsBetween(month + '-01', addMonths(month, 1) + '-01');
   for (let i = 1; i <= count; i++) {
     const key = `${month}-${String(i).padStart(2, '0')}`, d = days.get(key);
-    const b = el('button', { type: 'button', disabled: !d || key < first, 'aria-pressed': String(key === chosen), className: d && d.price <= low ? 'low' : '', onclick: () => pickDay(side, d) }, String(i));
+    const b = el('button', { type: 'button', disabled: !d || key < first, 'aria-pressed': String(key === chosen), className: d && d.price <= low ? 'low' : '', onclick: () => pickFlight(side, d) }, String(i));
     b.setAttribute('aria-label', d ? `${date(key)}, ${money(d.price, open.trip.currency)}` : date(key));
     if (d && key >= first) b.append(el('b', {}, money(d.price, open.trip.currency, true)));
     b.dataset.day = side + key;
@@ -425,7 +546,7 @@ function monthGrid(side) {
     el('span', {}, monthName(month)),
     el('button', { type: 'button', 'aria-label': t('nextMonth'), disabled: month >= LAST_MONTH, onclick: () => go(1), 'data-day': side + 'next' }, '›')), grid];
   if (!busy && !data.days) box.push(el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', onclick: () => { open.days[side] = null; renderDetail(); loadMonths(); } }, t('retry'))));
-  else if (!busy && !usable.length) box.push(el('p', {}, t('noDays')));
+  else if (!busy && !usable.length) box.push(el('p', {}, t(!showSaved && (state[side + 'Off'] || state[side + 'Land']) ? 'noTimes' : 'noDays')));
   return box;
 }
 function bookingLink(f) {
@@ -444,8 +565,8 @@ function renderDetail() {
     el('header', {}, el('div', {}, el('h2', {}, cityOf(f.to)), el('p', {}, `${country(f.country)}, ${f.km.toLocaleString(locale())} km`)), complete ? keepButton(f) : null),
     ...(open.options.length > 1 ? [el('div', { className: 'origins' }, t('alsoFrom'), ...open.options.map(o =>
       el('button', { type: 'button', 'aria-pressed': String(o.from === f.from), onclick: () => openDetail(o) }, `${cityOf(o.from)} ${money(o.price, o.currency)}`)))] : []),
-    el('section', { className: 'leg' }, el('h3', {}, isReturn ? `${t('outbound')}: ${cityOf(f.from)} – ${cityOf(f.to)}` : `${cityOf(f.from)} – ${cityOf(f.to)}`), el('p', {}, legText(f.out) ?? t('pickOut')), ...monthGrid('out')),
-    ...(isReturn ? [el('section', { className: 'leg' }, el('h3', {}, `${t('inbound')}: ${cityOf(f.to)} – ${cityOf(f.from)}`), el('p', {}, legText(f.back) ?? t('pickBack')), ...monthGrid('back'))] : []),
+    el('section', { className: 'leg' }, el('h3', {}, isReturn ? `${t('outbound')}: ${cityOf(f.from)} – ${cityOf(f.to)}` : `${cityOf(f.from)} – ${cityOf(f.to)}`), el('p', {}, legText(f.out) ?? t('pickOut')), ...monthGrid('out'), ...flightList('out')),
+    ...(isReturn ? [el('section', { className: 'leg' }, el('h3', {}, `${t('inbound')}: ${cityOf(f.to)} – ${cityOf(f.from)}`), el('p', {}, legText(f.back) ?? t('pickBack')), ...monthGrid('back'), ...flightList('back'))] : []),
     el('div', { className: 'sum' },
       complete ? el('div', {}, el('small', {}, t('total') + (f.back ? `, ${nights(f.nights)}` : '')), el('strong', {}, money(f.price, f.currency))) : el('div', {}, t('chooseBoth')),
       complete ? el('a', { className: 'button', href: bookingLink(f), target: '_blank', rel: 'noopener' }, t('book')) : null, complete ? el('small', {}, t('bagNote')) : null));
@@ -484,7 +605,7 @@ function drawMap() {
   marks.clearLayers(); icons.clear();
   const taken = [];
   const free = (p, w, h) => {
-    const box = [p.x - w / 2, p.y - h, p.x + w / 2, p.y];
+    const box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
     if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     return taken.push(box);
   };
@@ -494,8 +615,8 @@ function drawMap() {
     const a = airports.get(code);
     if (!a) continue;
     const p = map.latLngToLayerPoint([a.lat, a.lng]);
-    free({ x: p.x, y: p.y + 12 }, 24, 24);
-    const named = free({ x: p.x, y: p.y + 30 }, a.name.length * 8, 17);
+    free(p, 24, 24);
+    const named = free({ x: p.x, y: p.y + 26 }, a.name.length * 8 + 16, 22);
     add(a.lat, a.lng, 'home', el('div', {}, el('i'), named ? el('span', {}, a.name) : null), 2000, { interactive: false, keyboard: false });
   }
   const source = showSaved ? [...new Map([...saved].sort((a, b) => b.price - a.price).map(f => [f.to, f])).values()] : places.filter(matches).map(p => p.fares[0]);
@@ -506,7 +627,7 @@ function drawMap() {
   const named = map.getZoom() >= 6;
   for (const f of fares) {
     const on = open?.trip.to === f.to, over = !showSaved && !within(f), price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
-    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 20, 36);
+    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 22, 30);
     const text = on || (named && !over && fits(full)) ? full : price;
     const label = (on && (fits(full), true)) || text === full || (!over && fits(price));
     const marker = add(f.lat, f.lng, [on ? 'on' : '', on ? '' : over ? 'over dot' : label ? '' : 'dot', !over && f.price <= cheap ? 'low' : ''].join(' '), on ? pin(full) : text, on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: cityOf(f.to) });
@@ -517,12 +638,7 @@ function drawMap() {
   }
   showRoute();
 }
-function pin(name) {
-  const box = el('div');
-  box.innerHTML = '<svg viewBox="0 0 24 31" aria-hidden="true"><path d="M12 0A11.500 11.500 0 0 0 .5 11.500C.5 20 12 30 12 30s11.500-10 11.500-18.500A11.500 11.500 0 0 0 12 0z"/><circle cx="12" cy="11.500" r="4.200" fill="#7a0c06"/></svg>';
-  box.append(el('span', { className: 'name' }, name));
-  return box;
-}
+const pin = name => el('div', {}, el('i'), el('span', {}, name));
 let hovered = null;
 function hover(to, fromMap = false) {
   const set = (code, on) => {
@@ -542,7 +658,8 @@ function showRoute() {
   if (!a) return;
   const path = arc(a, f);
   L.polyline(path, { color: '#fff', weight: 8, interactive: false }).addTo(lines);
-  L.polyline(path, { color: '#1a73e8', weight: 5, interactive: false }).addTo(lines);
+  L.polyline(path, { color: '#ff7a5c', weight: 4, interactive: false }).addTo(lines);
+  lines.eachLayer(l => { const p = l.getElement(); if (p && open) { p.setAttribute('pathLength', 1); p.classList.add('route'); } });
 }
 /** The great circle between two points. */
 function arc(a, b) {
@@ -557,8 +674,8 @@ function arc(a, b) {
 /** Shows all the given points in the part of the map the panel leaves free. */
 function frame(points, maxZoom) {
   if (!map || points.length < 2) return;
-  const left = phone.matches || document.body.classList.contains('folded') ? 40 : 460;
-  map.fitBounds(points.map(p => [p.lat, p.lng]), { paddingTopLeft: [left, phone.matches ? 50 : 90], paddingBottomRight: [phone.matches ? 40 : 70, 50], maxZoom });
+  const top = phone.matches ? 40 : $('search').offsetHeight + 60;
+  map.fitBounds(points.map(p => [p.lat, p.lng]), { paddingTopLeft: [phone.matches ? 40 : 470, top], paddingBottomRight: [phone.matches ? 40 : 70, 60], maxZoom });
 }
 const fit = () => frame([...state.from.map(c => airports.get(c)).filter(Boolean), ...places.map(p => p.fares[0])], 6);
 
@@ -579,38 +696,30 @@ function downloadCsv() {
 const input = $('airport');
 input.addEventListener('input', () => { picked = 0; suggest(); });
 input.addEventListener('focus', suggest);
-input.addEventListener('blur', () => { $('airports').hidden = true; input.setAttribute('aria-expanded', 'false'); });
+input.addEventListener('blur', () => { input.value = ''; $('airports').hidden = true; input.setAttribute('aria-expanded', 'false'); });
 input.addEventListener('keydown', e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); picked += e.key === 'ArrowDown' ? 1 : -1; suggest(); }
   else if (e.key === 'Enter') { e.preventDefault(); const a = suggest()[picked]; if (a) choose(a); }
-  else if (e.key === 'Escape') { input.value = ''; suggest(); }
+  else if (e.key === 'Escape') { input.blur(); }
   else if (e.key === 'Backspace' && !input.value && state.from.length) setFrom(state.from.slice(0, -1));
 });
 $('search').addEventListener('submit', e => e.preventDefault());
-const leaveSaved = () => { showSaved = false; };
-for (const [id, key] of [['when', 'when'], ['nights', 'stay'], ['currency', 'currency']]) {
-  $(id).addEventListener('change', e => { state[key] = e.target.value; $('nights').hidden = state.trip !== 'return'; leaveSaved(); search(); });
-}
+$('currency').addEventListener('change', e => { state.currency = e.target.value; search(); });
+document.querySelectorAll('.open').forEach(b => b.addEventListener('click', () => openPop(b.dataset.pop)));
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.seg')) openPop(null); });
 $('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); mapLanguage(); await start(); });
 $('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; render(); });
 $('q').addEventListener('input', () => render());
 $('country').addEventListener('change', () => render());
-$('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss2-search', state); render(); });
+$('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss3-search', state); render(); });
 $('savedButton').addEventListener('click', () => { closeDetail(false); showSaved = !showSaved; if (showSaved) checkSaved(); else render(); $('panel').scrollTop = 0; });
-$('trip').addEventListener('keydown', e => {
-  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-  if (step) { e.preventDefault(); setTrip(TRIPS[(TRIPS.indexOf(state.trip) + step + TRIPS.length) % TRIPS.length]); }
-});
-function fold(on) {
-  document.body.classList.toggle('folded', on);
-  $('search').inert = $('panel').inert = on;           // no tabbing into a hidden panel
-  foldLabel();
-}
-$('fold').addEventListener('click', () => fold(!document.body.classList.contains('folded')));
-phone.addEventListener('change', () => fold(false));    // phones have no fold button
 $('csv').addEventListener('click', downloadCsv);
 $('share').addEventListener('click', () => navigator.clipboard.writeText(location.href).then(() => toast(t('copied')), () => toast(t('copyFailed'))));
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) closeDetail(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const shown = document.querySelector('.open[aria-expanded=true]');
+  if (shown) { openPop(null); shown.focus(); } else if (open) closeDetail();
+});
 
 async function start() {
   labels(); status = 'loading'; render();

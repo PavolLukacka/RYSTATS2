@@ -8,9 +8,12 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 
 ## Čo aplikácia vie
 
+- **Čas odletu aj pristátia.** Pre cestu tam aj späť si na páse oblohy nastavíte, kedy chcete odletieť a kedy pristáť.
+- **Presné dátumy, dni v týždni a počet nocí** od 1 do 21.
+- **Všetky lety v daný deň** s cenou, nielen ten najlacnejší.
 - **Spiatočné lety, víkendy aj jednosmerné lety.** Cena spiatočného letu je skutočný súčet oboch letov.
 - **Až 4 odletové letiská naraz**, napríklad Bratislava, Viedeň a Budapešť.
-- **Mapa s cenami.** Najlacnejšia štvrtina je zelená, po priblížení sa zobrazia aj názvy miest.
+- **Mapa s cenami.** Najlacnejšia štvrtina je zvýraznená, po priblížení sa zobrazia aj názvy miest.
 - **Posuvník rozpočtu** s rozložením cien, hľadanie, filter krajiny a triedenie podľa ceny, dátumu, dĺžky letu alebo ceny za kilometer.
 - **Kalendár cien** pre cestu tam aj späť a odkaz priamo na rezerváciu.
 - **Uložené cesty.** Pri otvorení zoznamu sa overí, či cena klesla alebo stúpla.
@@ -32,7 +35,7 @@ Potom otvorte `http://localhost:5295`.
 
 | Súbor | Obsah |
 |---|---|
-| `Program.cs` | Nastavenie servera, tri API endpointy a kontrola vstupov |
+| `Program.cs` | Nastavenie servera, štyri API endpointy a kontrola vstupov |
 | `Ryanair.cs` | Komunikácia s Ryanairom, cache a výpočet dĺžky letu |
 | `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
 | `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
@@ -46,10 +49,13 @@ Limit je 120 požiadaviek za minútu na jedného návštevníka.
 | Endpoint | Parametre |
 |---|---|
 | `GET /api/airports` | `lang` |
-| `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `currency`, `lang` |
-| `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `currency` |
+| `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `backBy` (návrat najneskôr), `outTakeOff`, `outLand`, `backTakeOff`, `backLand` (miestny čas, napr. `0600-1200`), `currency`, `lang` |
+| `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `takeOff`, `land`, `currency` |
+| `GET /api/flights` | `from`, `to`, `date` (`2027-02-14`), `currency` |
 
-Letiská sa pamätajú 12 hodín, ceny 15 minút.
+Letiská sa pamätajú 12 hodín, letový poriadok 3 hodiny, ceny 15 minút.
+
+Ryanair vie filtrovať len podľa času odletu. Čas pristátia preto server prepočíta na čas odletu podľa trvania každej trasy a výsledok ešte raz skontroluje.
 
 ## Obmedzenia
 
