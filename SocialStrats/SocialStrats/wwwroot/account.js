@@ -1,0 +1,171 @@
+'use strict';
+
+/*
+ * Cookie choice and signing in with Google. Signing in keeps the saved trips in a private folder of the visitor's own
+ * Google Drive that only this app can read, so there is no user database. Nothing is loaded from Google Sign-In before consent.
+ */
+const GOOGLE_ID = '';     // the public client ID from console.cloud.google.com. Empty hides signing in.
+const SCOPE = 'openid profile https://www.googleapis.com/auth/drive.appdata';
+const FILE = 'socialstrats.json';
+
+/* ---------- Cookie choice ---------- */
+const consent = { get: () => store.get('ss6-consent', null), set: v => store.set('ss6-consent', v) };
+let afterConsent = null;
+function askConsent(then = null) { afterConsent = then; cookieTexts(); $('cookies').hidden = false; }
+function answerConsent(all) {
+  consent.set(all ? 'all' : 'necessary');
+  $('cookies').hidden = true;
+  if (!all && user) signOut();
+  if (all) loadGoogle().catch(() => {});
+  const then = afterConsent; afterConsent = null;
+  if (all) then?.();
+}
+function cookieTexts() {
+  $('cookieText').textContent = t('cookieText');
+  $('cookieYes').textContent = t('cookieYes'); $('cookieNo').textContent = t('cookieNo');
+}
+
+/* ---------- Google ---------- */
+let user = store.get('ss6-user', null);      // { name }
+let gone = store.get('ss6-gone', {});         // removed trips and when, so another device does not bring them back
+let pass = null;                              // { token, until }
+try { pass = JSON.parse(sessionStorage.getItem('ss6-pass')); } catch { /* none */ }
+let google_;
+function loadGoogle() {
+  if (!GOOGLE_ID || consent.get() !== 'all') return Promise.reject(new Error('no consent'));
+  return google_ ??= new Promise((done, fail) => document.head.append(el('script', {
+    src: 'https://accounts.google.com/gsi/client', async: true, onload: done,
+    onerror() { google_ = null; fail(new Error('blocked')); },
+  })));
+}
+const fresh = () => pass && pass.until > Date.now() + 6e4;
+/** Gets a pass for an hour. Google shows its window for it, so this has to follow a click. */
+async function getPass() {
+  if (fresh()) return pass.token;
+  await loadGoogle();
+  return new Promise((done, fail) => {
+    google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_ID, scope: SCOPE, prompt: '',
+      callback(r) {
+        if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE.split(' ').at(-1))) return fail(new Error(r.error ?? 'scope'));
+        pass = { token: r.access_token, until: Date.now() + r.expires_in * 1000 };
+        try { sessionStorage.setItem('ss6-pass', JSON.stringify(pass)); } catch { /* asks once more after a reload */ }
+        done(pass.token);
+      },
+      error_callback: e => fail(new Error(e.type)),
+    }).requestAccessToken();
+  });
+}
+async function askGoogle(url, options = {}) {
+  const r = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${await getPass()}` } });
+  if (r.status === 401) { pass = null; sessionStorage.removeItem('ss6-pass'); }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r;
+}
+const drive = 'https://www.googleapis.com/drive/v3/files', upload = 'https://www.googleapis.com/upload/drive/v3/files';
+const findFile = async () => (await (await askGoogle(`${drive}?spaces=appDataFolder&fields=files(id)&orderBy=createdTime&q=${encodeURIComponent(`name='${FILE}'`)}`)).json()).files[0]?.id;
+
+/** Trips from both sides, without those removed after they were saved. */
+function merge(mine, theirs) {
+  const removed = { ...theirs.gone };
+  for (const [id, at] of Object.entries(mine.gone)) removed[id] = Math.max(at, removed[id] ?? 0);
+  const byId = new Map();
+  for (const f of [...mine.saved, ...theirs.saved]) {
+    const id = tripId(f), known = byId.get(id);
+    if ((f.savedAt ?? 0) >= (removed[id] ?? -1) && (f.savedAt ?? 0) >= (known?.savedAt ?? -1)) byId.set(id, f);
+  }
+  for (const id of byId.keys()) delete removed[id];
+  return { saved: [...byId.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)).slice(0, 50), gone: Object.fromEntries(Object.entries(removed).sort((a, b) => b[1] - a[1]).slice(0, 200)) };
+}
+let syncing = null, syncAgain = false;
+function sync() {
+  if (!user) return Promise.resolve();
+  if (syncing) { syncAgain = true; return syncing; }
+  return syncing = (async () => {
+    do {
+      syncAgain = false;
+      const id = await findFile();
+      const theirs = id ? await (await askGoogle(`${drive}/${id}?alt=media`)).json().catch(() => ({})) : {};
+      const all = merge({ saved, gone }, { saved: Array.isArray(theirs.saved) ? theirs.saved : [], gone: theirs.gone ?? {} });
+      if (!user) return;
+      saved = all.saved; gone = all.gone;
+      store.set('ss2-saved', saved); store.set('ss6-gone', gone);
+      const body = JSON.stringify(all);
+      if (id) await askGoogle(`${upload}/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
+      else {
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify({ name: FILE, parents: ['appDataFolder'] })], { type: 'application/json' }));
+        form.append('file', new Blob([body], { type: 'application/json' }));
+        await askGoogle(`${upload}?uploadType=multipart`, { method: 'POST', body: form });
+      }
+      render();
+    } while (syncAgain);
+  })().finally(() => { syncing = null; });
+}
+async function signIn() {
+  if (consent.get() !== 'all') return askConsent(signIn);
+  try {
+    await getPass();
+    const who = await (await askGoogle('https://www.googleapis.com/oauth2/v3/userinfo')).json();
+    user = { name: who.name || who.given_name || 'Google' };
+    store.set('ss6-user', user); accountButton();
+    await sync();
+    toast(t('signedIn'));
+  } catch (e) {
+    if (!/popup_closed|access_denied/.test(e.message)) toast(t(e.message === 'scope' ? 'needDrive' : 'signInFailed'));
+  }
+  accountButton();
+}
+function signOut() {
+  user = null; pass = null;
+  localStorage.removeItem('ss6-user'); sessionStorage.removeItem('ss6-pass');
+  $('account').close(); accountButton();
+}
+async function forget() {
+  try {
+    const id = await findFile();
+    if (id) await askGoogle(`${drive}/${id}`, { method: 'DELETE' });
+    signOut(); toast(t('forgotten'));
+  } catch { toast(t('signInFailed')); }
+}
+
+/* ---------- Buttons ---------- */
+function accountButton() {
+  const b = $('accountButton');
+  b.hidden = !GOOGLE_ID || !SERVER;
+  b.setAttribute('aria-label', user ? `${t('account')}: ${user.name}` : t('signIn'));
+  b.title = user ? user.name : t('signIn');
+  if (user) b.replaceChildren(el('b', {}, user.name.trim()[0].toUpperCase()));
+  else b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4.500 3.700-7 8-7s7.400 2.500 8 7"/></svg>';
+}
+function openAccount() {
+  $('account').replaceChildren(
+    el('h2', {}, user ? user.name : t('signIn')),
+    el('p', {}, t(user ? 'accountHint' : 'signInHint')),
+    ...(user ? [
+      el('button', { type: 'button', className: 'button', onclick: signOut }, t('signOut')),
+      el('button', { type: 'button', className: 'link', onclick: forget }, t('forget')),
+    ] : [el('button', { type: 'button', className: 'google', onclick() { $('account').close(); signIn(); } }, googleMark(), el('span', {}, t('withGoogle')))]),
+    el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')));
+  $('account').showModal();
+}
+function googleMark() {
+  const box = el('span', { 'aria-hidden': 'true' });
+  box.innerHTML = '<svg viewBox="0 0 48 48" width="20" height="20"><path fill="#EA4335" d="M24 9.500c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z"/><path fill="#4285F4" d="M46.980 24.550c0-1.570-.15-3.090-.38-4.550H24v9.020h12.940c-.58 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z"/><path fill="#FBBC05" d="M10.530 28.590c-.48-1.450-.76-2.990-.76-4.590s.27-3.140.76-4.590l-7.980-6.190C.92 16.460 0 20.120 0 24c0 3.880.92 7.540 2.560 10.780l7.970-6.190z"/><path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z"/></svg>';
+  return box;
+}
+$('accountButton').addEventListener('click', openAccount);
+$('account').addEventListener('click', e => { if (e.target === $('account')) $('account').close(); });
+$('cookieYes').addEventListener('click', () => answerConsent(true));
+$('cookieNo').addEventListener('click', () => answerConsent(false));
+$('cookieChange').addEventListener('click', () => askConsent());
+$('lang').addEventListener('change', () => { accountButton(); cookieTexts(); });
+// Saving, removing and opening the saved trips are clicks, so Google may renew the pass then.
+document.addEventListener('trips-changed', e => {
+  if (e.detail) gone[e.detail] = Date.now();
+  store.set('ss6-gone', gone);
+  sync().catch(() => toast(t('syncFailed')));
+});
+$('savedButton').addEventListener('click', () => { if (showSaved) sync().catch(() => toast(t('syncFailed'))); });
+accountButton();
+if (!consent.get()) askConsent(); else if (user) loadGoogle().then(() => (fresh() ? sync() : null)).catch(() => {});

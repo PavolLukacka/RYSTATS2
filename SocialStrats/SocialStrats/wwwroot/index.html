@@ -34,6 +34,7 @@
       <button type="button" id="savedButton" aria-pressed="false"></button>
       <select id="currency" data-label="currency"></select>
       <select id="lang" data-label="language"><option value="en">EN</option><option value="sk">SK</option><option value="de">DE</option></select>
+      <button type="button" id="accountButton" hidden></button>
     </div>
   </form>
   <section class="panel" id="panel">
@@ -48,16 +49,22 @@
       <h2 id="savedTitle" hidden></h2>
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
-      <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a></p>
+      <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
       <div class="progress" id="progress" role="status" hidden></div>
     </div>
     <article id="detail" hidden></article>
   </section>
 </div>
+<dialog class="account" id="account"></dialog>
+<section class="cookies" id="cookies" aria-label="Cookies" hidden>
+  <p><span id="cookieText"></span> <a href="privacy.html" data-t="privacy"></a></p>
+  <div><button type="button" id="cookieNo"></button><button type="button" id="cookieYes"></button></div>
+</section>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="i18n.js"></script>
 <script src="mapstyle.js"></script>
 <script src="app.js"></script>
+<script src="account.js"></script>
 </body>
 </html>

@@ -607,8 +607,9 @@ const tripId = f => [f.from, f.to, f.out.departs.slice(0, 16), f.back?.departs.s
 const isSaved = f => saved.some(s => tripId(s) === tripId(f));
 function toggleSave(f) {
   const id = tripId(f), had = isSaved(f);
-  saved = had ? saved.filter(s => tripId(s) !== id) : [f, ...saved].slice(0, 50);
+  saved = had ? saved.filter(s => tripId(s) !== id) : [{ ...f, savedAt: Date.now() }, ...saved].slice(0, 50);
   store.set('ss2-saved', saved);
+  document.dispatchEvent(new CustomEvent('trips-changed', { detail: had ? id : null }));
   if (!had) checks.set(id, f.price);
   toast(t(had ? 'wasRemoved' : 'wasSaved'));
   render();
