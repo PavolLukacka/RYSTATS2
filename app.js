@@ -43,7 +43,7 @@ const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], hom
 const params = new URLSearchParams(location.search);
 const state = clean({ ...defaults, ...(params.has('from') ? fromLink(params) : store.get('ss3-search', {})) });
 /** The language somebody picked, or got in a link. Without one it follows the place: the time zone where that is clear, otherwise the location. */
-const chosenLang = [params.get('lang'), store.get('ss2-lang')].find(l => l in TEXT);
+const chosenLang = [params.get('lang'), document.documentElement.dataset.lang, store.get('ss2-lang')].find(l => l in TEXT);
 const ZONES = { Bratislava: 'sk', Prague: 'sk', Vienna: 'de', Berlin: 'de', Busingen: 'de', Zurich: 'de', Vaduz: 'de', London: 'en', Dublin: 'en' };
 const LANDS = { SK: 'sk', CZ: 'sk', AT: 'de', DE: 'de', CH: 'de', LI: 'de', GB: 'en', IE: 'en' };
 const zoneLang = ZONES[Intl.DateTimeFormat().resolvedOptions().timeZone?.split('/')[1]];
@@ -77,6 +77,8 @@ function fromLink(p) {
   for (const k of TIMES) if (p.has(k)) s[k] = list(k, '-').map(x => Number(x.slice(0, 2)) * 60 + Number(x.slice(2)));
   return s;
 }
+/** The home page also has a Slovak and a German address (tools/pages.py). Once another language is picked there, the plain address takes over. */
+function pagePath() { return document.documentElement.dataset.lang ? location.pathname : new URL(document.baseURI).pathname; }
 function toLink(extra = {}, includeLang = false) {
   const q = { from: state.from.join(','), trip: state.trip, when: state.when, currency: state.currency };
   if (state.trip === 'return') q.nights = state.nights.join('-');
@@ -342,7 +344,7 @@ async function search(keepFilters = false) {
   wakeFailed = false;
   const mine = (searching = new AbortController());
   store.set('ss3-search', state);
-  history.replaceState(null, '', toLink());
+  history.replaceState(null, '', pagePath() + toLink());
   if (guest()) TIMES.forEach(k => (state[k] = null));
   summaries();
   closeDetail(false);
@@ -547,7 +549,7 @@ function waitingCard() {
     el('ul', {}, ...(locating ? [] : state.from).map(c => { const done = progress?.found.find(x => x[0] === c); return el('li', { className: done ? 'done' : '' }, done ? t('foundIn', { x: cityOf(c), n: done[1] }) : cityOf(c)); })));
   if (warm.length) {
     const code = warm[postcard % warm.length];
-    card.append(el('figure', {}, photo(code), el('figcaption', {}, el('span', {}, t('warmIn', { m: monthName(month) })), el('b', {}, `${cityOf(code)}, ${t('high', { t: facts[code].high[m] })}`))));
+    card.append(el('figure', {}, photo(code, 500), el('figcaption', {}, el('span', {}, t('warmIn', { m: monthName(month) })), el('b', {}, `${cityOf(code)}, ${t('high', { t: facts[code].high[m] })}`))));
   }
   return card;
 }
@@ -838,10 +840,13 @@ const hoursThere = f => (f.back ? Math.round((new Date(f.back.departs + 'Z') - n
 const stayText = f => { const h = hoursThere(f); return t('days', { d: Math.floor(h / 24), h: h % 24 }); };
 /** Take-offs from 7:00 and landings by 23:00, all on the same day. */
 const easyHours = f => [f.out, f.back].every(l => !l || (clock(l.departs) >= '07:00' && clock(l.arrives) <= '23:00' && l.departs.slice(0, 10) === l.arrives.slice(0, 10)));
+/** The same photo from Wikimedia, fewer pixels wide. */
+const narrower = (src, width) => src.replace('/960px-', `/${width}px-`)
+  .replace(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/(.)\/(..)\/([^/]+)$/, `https://thumb.wikimedia.org/wikipedia/commons/thumb/$1/$2/$3/${width}px-$3`);
 /** A photo, or a strip of sky where we have none. */
 function photo(code, small) {
   const src = facts[code]?.photo;
-  return src ? el('img', { className: 'photo', loading: small ? 'lazy' : 'eager', decoding: 'async', alt: '', src: small ? src.replace('/960px-', '/330px-') : src, onerror: e => e.target.replaceWith(el('span', { className: 'photo' })) }) : el('span', { className: 'photo' });
+  return src ? el('img', { className: 'photo', loading: small ? 'lazy' : 'eager', decoding: 'async', alt: '', src: small ? narrower(src, small === true ? 330 : small) : src, onerror: e => e.target.replaceWith(el('span', { className: 'photo' })) }) : el('span', { className: 'photo' });
 }
 /** Orders places by price, weather, time there and flight hours, then keeps neighbouring picks in different countries. */
 function ranked() {
@@ -1038,7 +1043,10 @@ function render(newResults = false) {
   $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend), ...(hasExtras() ? [choice(t('meetTitle'), false, () => needPremium(openMeet)), choice(t('toursTitle'), false, () => needPremium(openTours))] : []),
     ...known.map(x => choice(t(x), theme === x, () => { theme = theme === x ? '' : x; if (tips != null) tips = 0; syncUrl(); render(); }))] : []));
   $('themes').children[at]?.focus({ preventScroll: true });
-  const list = $('list'), field = document.activeElement?.dataset?.plan;
+  let list = $('list');
+  const field = document.activeElement?.dataset?.plan;
+  // A new list takes the place of the waiting card. The browser would see the old one jump down as the filters appear above it.
+  if (status !== 'loading' && list.querySelector('.waiting')) { const next = list.cloneNode(false); list.replaceWith(next); list = next; }
   if (showSaved) {
     list.replaceChildren(...(saved.length ? [...(guest() ? [loginCard('fullSaved', checkSaved)] : []), ...saved.map(planRow)] : [note('noSaved', 'noSavedHint')]));
     if (field) [...list.querySelectorAll('[data-plan]')].find(x => x.dataset.plan === field)?.focus({ preventScroll: true });
@@ -1634,7 +1642,7 @@ function bookingLink(f, side) {
     isConnectedFlight: false, discount: 0, isReturn: !!back, promoCode: '', originIata: from, destinationIata: to,
   });
 }
-function shareBase() { return location.origin + location.pathname; }
+function shareBase() { return location.origin + pagePath(); }
 async function shareLink(url, title, text) {
   if (navigator.share) {
     try { await navigator.share({ title, text, url }); return; }
@@ -2040,7 +2048,7 @@ addEventListener('popstate', () => {
     if (document.body.classList.contains('searching')) closeSearch(); else closeDetail();
     layers = kept;
   }
-  history.replaceState(null, '', toLink());            // the search may have changed since
+  history.replaceState(null, '', pagePath() + toLink());            // the search may have changed since
 });
 let searchOpener = null;
 function searchBackdrops() { return [$('mini'), $('panel'), document.querySelector('.mapWrap'), $('viewSwitch'), $('cookies'), $('offer')].filter(Boolean); }
@@ -2144,7 +2152,7 @@ function rafRender() {
   if (renderRaf) return;
   renderRaf = requestAnimationFrame(() => { renderRaf = 0; render(); });
 }
-function syncUrl() { clearTimeout(urlTimer); urlTimer = 0; history.replaceState(null, '', toLink()); }
+function syncUrl() { clearTimeout(urlTimer); urlTimer = 0; history.replaceState(null, '', pagePath() + toLink()); }
 function syncUrlSoon() { clearTimeout(urlTimer); urlTimer = setTimeout(syncUrl, 200); }
 function downloadCsv() {
   const cell = v => `"${String(v ?? '').replace(/^[=+@\t\r-]/, "'$&").replace(/"/g, '""')}"`;   // a leading = would run as a formula in Excel
@@ -2213,7 +2221,8 @@ window.visualViewport?.addEventListener('scroll', updateViewport);
 $('currency').addEventListener('change', e => { state.currency = e.target.value; search(); });
 document.querySelectorAll('.open').forEach(b => b.addEventListener('click', () => openPop(b.dataset.pop)));
 document.addEventListener('pointerdown', e => { if (!phone.matches && !e.target.closest('.seg')) openPop(null); });
-$('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); mapLanguage(); await start(); });
+document.querySelectorAll('#langPages a').forEach(a => a.addEventListener('click', () => store.set('ss2-lang', a.lang)));
+$('lang').addEventListener('change', async e => { lang = e.target.value; delete document.documentElement.dataset.lang; store.set('ss2-lang', lang); mapLanguage(); await start(); });
 $('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; syncUrlSoon(); rafRender(); });
 $('q').addEventListener('input', () => { summaries(); syncUrlSoon(); rafRender(); });
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter' && phone.matches && document.body.classList.contains('searching')) { e.preventDefault(); closeSearch(true); } });
