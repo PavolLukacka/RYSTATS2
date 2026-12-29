@@ -33,7 +33,8 @@ Checked: `tools/security/pentest.py`, 68 checks, 0 failed, on a local copy. The 
 
 Open:
 - **Signing in is switched off** until a Google client ID exists. It goes into `GOOGLE_ID` in `wwwroot/app.js` and into the variable `GOOGLE_ID` on Render, where `SESSION_KEY` is also needed (32 or more random letters). Until then everything is open to everyone, with 600 requests a minute per connection.
-- GitHub had not issued the certificate for socialstrats.com yet. When it does, tick "Enforce HTTPS" in the Pages settings of `RYSTATS2`.
+- **https://socialstrats.com shows a security warning**, because GitHub has not issued the certificate yet. The DNS records are correct. The domain was removed and added again in the Pages settings of `RYSTATS2` on 2026-12-29 at about 20:00 to restart the request. When it is ready, tick "Enforce HTTPS" there. Until then use http://socialstrats.com or https://socialstrats.onrender.com. Browsers only ask for the location over https.
+- Published from commit `16974f8`: GitHub Pages, both Render services and the desktop exe (built, not opened).
 - The DNS record `garancky` (CNAME to `garancky.onrender.com`) must be added in Squarespace. It belongs to another live app of the user.
 - `SocialStrats.exe` is built by `desktop/build.ps1` and has to be rebuilt after changes.
 
