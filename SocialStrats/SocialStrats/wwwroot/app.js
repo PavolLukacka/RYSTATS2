@@ -547,6 +547,7 @@ function summaries() {
   $('miniFrom').textContent = `${state.from.map(cityOf).join(', ') || t('from')} – ${$('q').value.trim() || t('anyPlace')}`;
   $('miniWhen').textContent = `${$('whenText').textContent}, ${state.trip === 'oneway' ? t('oneway').toLowerCase() : $('tripText').textContent.replace(`${t('return')}, `, '')}`;
   $('timeText').textContent = on.length ? `${t(on[0].endsWith('Off') ? 'takeOff' : 'landing')} ${times(state[on[0]])}${on.length > 1 ? ` +${on.length - 1}` : ''}` : t('anyTime');
+  document.querySelector('[data-pop="timePop"]')?.setAttribute('data-active', String(on.length > 0));
 }
 
 /* Popovers */

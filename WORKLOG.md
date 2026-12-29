@@ -21,6 +21,17 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Antigravity (desktop nav bar, Codex review fixes)
+Asked: continue where Codex left off on the approved review cards, then rework the desktop top navigation bar.
+Done:
+- Applied the 18 user-approved findings from `Documents/SocialStrats Review` (`decisions.json`) while leaving the 4 `keep` items (13, 14, 18, 22) untouched:
+  - Server (`db43c06`): `Program.cs`, `Ryanair.cs`, `Planner.cs` — optional `after` parameter on `/api/calendar` for return flights after outbound arrival (with `Input.DateTimeMinute` validation), and fail loudly when checking `airlines=W6` if Wizz Air airports are unavailable.
+  - Privacy (`d535520`): `privacy.html` — language anchors (`#en`, `#sk`, `#de`), jump links, and disclosure of saved-trip fare checks.
+  - Page (`ad2e964`): `index.html`, `i18n.js`, `app.js`, `account.js`, `app.css` — consistent refreshed saved fares across list/detail/compare, direct carrier outage checks with retry, explicit 50-plan limit & cleanup dialog, per-account local plan separation, touch-safe airport suggestions, URL filter sync & native share button, full IATA route codes with wrapped names and different-return badge, CSV split-ticket columns (`separate_tickets`, `booking_back`), shared alias matching (`Praha`/`Prague`), focus preservation in `#detail`, map clustering pill & card, mobile search sheet dialog/inert/keyboard-aware top action (`Show places (N)`), `Show flights` exit from My plans, `Choose departure` empty state, and `privacy.html#<lang>` links.
+- Reworked desktop top navigation bar in `index.html`, `app.js`, `app.css`: flat indigo bar (no gradients), crisp vertical hairlines between segments, rotating CSS chevrons on `When`/`Trip`/`Times`, active-filter dot on `Times`, wider `Where to` sizing so placeholder text no longer truncates at 1280/1440 px, aligned utility tools (`My plans` pill, `EUR`, `EN`), and a structured 2-row flex layout for `761–1180 px` with 3 equal columns on row 2.
+Checked: `dotnet build -c Debug` (0 warnings), `tools/security/pentest.py` (`failed: 0`) plus `/api/calendar?after=` checks, headless CDP suite for cards 01/03/06/07/12 (`FAILURES: 0`), i18n parity check, JS top-level scope check, and browser checks at 1440, 1280, 1024, 820, 390, and 320 px with zero console/page errors.
+Open: not pushed or published yet. Still waiting on Cloudflare HTTPS propagation before dropping `http://socialstrats.com` from `PAGE_ORIGINS` and switching on Google sign-in / Stripe Premium.
+
 ## 2026-12-29, Claude (language, https)
 Asked: language chosen by location, move the domain to Render with https, keep GitHub as a backup.
 Done:
