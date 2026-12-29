@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Codex
+Asked: understand SocialStrats before preparing for Google indexing.
+Done: reviewed the app and publishing process. Only this log changed.
+Checked: HTTP homepage returned 200 with app.js?16974f8, no canonical and no noindex. HTTP robots.txt and sitemap.xml returned 404. HTTPS failed hostname verification at all four apex IPv4 addresses. The certificate presented covered GitHub domains.
+Open: check Pages certificate issuance, then verify HTTPS before setting a canonical URL and submitting the homepage in Search Console. Google index status unknown.
+
 ## 2026-12-29, Claude
 Asked: basic search for everyone with a sign-in for the rest, protection against intrusion and a penetration test, nearest airport at the start, a quieter Wizz Air check, and a handover for Codex.
 
@@ -32,10 +38,10 @@ Done:
 Checked: `tools/security/pentest.py`, 68 checks, 0 failed, on a local copy. The guest, sign-in and member flow was tried in Chrome with a stand-in for Google, never with real Google.
 
 Open:
-- **Signing in is switched off** until a Google client ID exists. It goes into `GOOGLE_ID` in `wwwroot/app.js` and into the variable `GOOGLE_ID` on Render, where `SESSION_KEY` is also needed (32 or more random letters). Until then everything is open to everyone, with 600 requests a minute per connection.
+- **Signing in is prepared but switched off.** The Google Cloud project `socialstrats` is ready (in production, Drive API on, origins for both domains and the backup page). The public client ID is `509753772853-mpg4reimlb56isom5hd13mv2vhgdhljd.apps.googleusercontent.com`. Google sign-in works only over https, so switch it on only after the certificate, in this order: (1) on Render set `GOOGLE_ID` and `SESSION_KEY` (32 or more random letters) and drop the plain http address from `PAGE_ORIGINS`, (2) the same ID in `GOOGLE_ID` in `wwwroot/app.js` and in `render.yaml`, (3) deploy the server and publish both pages together, (4) test with a real Google account.
 - **https://socialstrats.com shows a security warning**, because GitHub has not issued the certificate yet. The DNS records are correct. The domain was removed and added again in the Pages settings of `RYSTATS2` on 2026-12-29 at about 20:00 to restart the request. When it is ready, tick "Enforce HTTPS" there. Until then use http://socialstrats.com (allowed for now in `PAGE_ORIGINS`, in `render.yaml` and on Render; remove it there after the certificate comes and before signing in is switched on) or https://socialstrats.onrender.com. Browsers only ask for the location over https.
 - Published from commit `16974f8`: GitHub Pages, both Render services and the desktop exe (built, not opened).
-- The DNS record `garancky` (CNAME to `garancky.onrender.com`) must be added in Squarespace. It belongs to another live app of the user.
+- The DNS record `garancky` (CNAME to `garancky.onrender.com`) is in Squarespace and works. It belongs to another live app of the user, so keep it.
 - `SocialStrats.exe` is built by `desktop/build.ps1` and has to be rebuilt after changes.
 
 ## 2026-12-29, Claude (earlier the same day)
