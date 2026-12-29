@@ -163,8 +163,38 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     static string Clock(int minute) => $"{minute / 60:00}:{minute % 60:00}";
 
     /// <summary>The cheapest flight that fits the wanted times on each day of a month, for one route.</summary>
-    public async Task<List<DayFare>> CalendarAsync(string from, string to, DateOnly month, string currency, LegTimes times, CancellationToken ct) =>
-        (await cache.SharedAsync($"calendar:{from}:{to}:{month:yyyy-MM}:{currency}:{times}", ct, async (entry, ct) =>
+    public async Task<List<DayFare>> CalendarAsync(string from, string to, DateOnly month, string currency, LegTimes times, CancellationToken ct, string? after = null)
+    {
+        if (after != null)
+        {
+            var afterDate = after[..10];
+            var monthStart = $"{month:yyyy-MM-dd}";
+            var monthEnd = $"{month.AddMonths(1).AddDays(-1):yyyy-MM-dd}";
+            if (string.CompareOrdinal(afterDate, monthEnd) > 0) return [];
+            if (string.CompareOrdinal(afterDate, monthStart) < 0) after = null;
+        }
+        if (after != null)
+        {
+            var afterDate = after[..10];
+            var baseDays = (await CalendarAsync(from, to, month, currency, times, ct))
+                .Where(d => string.CompareOrdinal(d.Date, afterDate) >= 0)
+                .ToList();
+            var existing = baseDays.FirstOrDefault(d => d.Date == afterDate);
+            if (existing == null || string.CompareOrdinal(existing.Departs, after) > 0) return baseDays;
+
+            return (await cache.SharedAsync($"calendar:{from}:{to}:{month:yyyy-MM}:{currency}:{times}:{after}", ct, async (entry, ct) =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = FareLife;
+                var timetable = await TimetableAsync(from, to, month, ct);
+                var later = timetable.Where(f => f.Departs.StartsWith(afterDate) && times.Fits(f.Departs, f.Arrives) && string.CompareOrdinal(f.Departs, after) > 0).ToList();
+                var priced = await Task.WhenAll(later.Select(f => PriceAsync(from, to, f, currency, ct)));
+                var best = priced.Where(f => f.Price != null).MinBy(f => f.Price);
+                var result = baseDays.Where(d => d.Date != afterDate).ToList();
+                if (best != null) result.Add(new DayFare(afterDate, best.Departs, best.Arrives, best.Price!.Value));
+                return result.OrderBy(d => d.Date).ToList();
+            }))!;
+        }
+        return (await cache.SharedAsync($"calendar:{from}:{to}:{month:yyyy-MM}:{currency}:{times}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = FareLife;
             if (times != LegTimes.Any)
@@ -191,6 +221,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
                     f.GetProperty("price").GetProperty("value").GetDecimal()))
                 .ToList();
         }))!;
+    }
 
     /// <summary>Every flight on one day with its price. The price is null when it cannot be booked.</summary>
     public async Task<List<Flight>> FlightsAsync(string from, string to, DateOnly day, string currency, CancellationToken ct)
