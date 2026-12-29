@@ -11,9 +11,9 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap" media="print" onload="this.media='all'">
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="preload" href="places.json" as="fetch" crossorigin>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -49,15 +49,13 @@
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
       <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a></p>
+      <div class="progress" id="progress" role="status" hidden></div>
     </div>
     <article id="detail" hidden></article>
   </section>
 </div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script src="i18n.js"></script>
 <script src="mapstyle.js"></script>
 <script src="app.js"></script>

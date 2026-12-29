@@ -34,7 +34,7 @@ const CURRENCIES = ['EUR', 'GBP', 'USD', 'CZK', 'PLN', 'HUF', 'CHF', 'SEK'];
 const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const DAY = 1440, MAX_NIGHTS = 21;
 const TIMES = ['outOff', 'outLand', 'backOff', 'backLand'];   // each is [from, to] in minutes, or null for any time
-const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], outDays: [], backDays: [], outOff: null, outLand: null, backOff: null, backLand: null, currency: 'EUR', sort: 'price' };
+const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], home: 'any', outDays: [], backDays: [], outOff: null, outLand: null, backOff: null, backLand: null, currency: 'EUR', sort: 'price' };
 
 const params = new URLSearchParams(location.search);
 const state = clean({ ...defaults, ...(params.has('from') ? fromLink(params) : store.get('ss3-search', {})) });
@@ -54,7 +54,7 @@ function clean(s) {
   const span = v => { const [a, b] = list(v).map(Number); return a >= 0 && b <= DAY && a < b && (a > 0 || b < DAY) ? [a, b] : null; };
   const [n1, n2] = list(s.nights).map(Number);
   return {
-    from, trip: pick(s.trip, ['return', 'oneway'], 'return'), when: month || exact ? s.when : pick(String(s.when), ['3', '6'], '3'),
+    from, home: pick(s.home, ['any', 'same'], 'any'), trip: pick(s.trip, ['return', 'oneway'], 'return'), when: month || exact ? s.when : pick(String(s.when), ['3', '6'], '3'),
     nights: n1 >= 1 && n2 >= n1 && n2 <= MAX_NIGHTS ? [n1, n2] : [...defaults.nights], outDays: days(s.outDays), backDays: days(s.backDays),
     ...Object.fromEntries(TIMES.map(k => [k, span(s[k])])),
     currency: pick(s.currency, CURRENCIES, 'EUR'), sort: pick(s.sort, SORTS, 'price'),
@@ -65,18 +65,21 @@ const spanText = v => (v ? v.map(hhmm).join('-') : '');
 function fromLink(p) {
   const list = (k, sep) => (p.get(k) || '').split(sep).filter(Boolean);
   const s = { from: list('from', ','), nights: p.has('nights') ? list('nights', '-') : defaults.nights, outDays: list('outDays', ''), backDays: list('backDays', '') };
-  for (const k of ['trip', 'when', 'currency', 'sort']) if (p.has(k)) s[k] = p.get(k);
+  for (const k of ['trip', 'when', 'currency', 'sort', 'home']) if (p.has(k)) s[k] = p.get(k);
   for (const k of TIMES) if (p.has(k)) s[k] = list(k, '-').map(x => Number(x.slice(0, 2)) * 60 + Number(x.slice(2)));
   return s;
 }
 function toLink() {
   const q = { from: state.from.join(','), trip: state.trip, when: state.when, currency: state.currency };
   if (state.trip === 'return') q.nights = state.nights.join('-');
+  if (state.home === 'same') q.home = 'same';
   if (state.outDays.length) q.outDays = state.outDays.join('');
   if (state.trip === 'return' && state.backDays.length) q.backDays = state.backDays.join('');
   for (const k of activeTimes()) q[k] = spanText(state[k]);
   return '?' + new URLSearchParams(q);
 }
+/** Whether a trip may end at another of the chosen airports. */
+const anyHome = () => state.trip === 'return' && state.home === 'any' && state.from.length > 1;
 /** The time limits that apply now. Return times do not count on a one-way trip. */
 const activeTimes = () => TIMES.filter(k => state[k] && (state.trip === 'return' || k.startsWith('out')));
 
@@ -129,6 +132,50 @@ function range() {
 }
 
 let searching;
+let progress = null;      // the search under way: { waiting, found, missing, since }
+/** Remembers the last few answers, so a search someone did before is on screen at once while new prices load. */
+const memory = {
+  get: key => store.get('ss4-results', []).find(r => r.key === key && Date.now() - r.at < 864e5),
+  set(key, fares) { store.set('ss4-results', [{ key, at: Date.now(), fares }, ...store.get('ss4-results', []).filter(r => r.key !== key)].slice(0, 4)); },
+};
+function group(fares, known) {
+  const byPlace = new Map();
+  for (const f of [...fares].sort((a, b) => a.price - b.price)) {
+    if (state.from.includes(f.to)) continue;
+    if (!byPlace.has(f.to)) byPlace.set(f.to, Object.assign(known.find(p => p.key === f.to) ?? { key: f.to }, { same: [] }));
+    const place = byPlace.get(f.to);
+    if (!mixed(f)) place.same.push(f); else place.mixed ??= f;
+  }
+  for (const p of byPlace.values()) blend(p);
+  return [...byPlace.values()].filter(p => p.fares.length);
+}
+/** All trips we know to a place, cheapest first: ordinary returns and the best one that ends elsewhere. */
+function blend(p) {
+  const least = Math.min(...p.same.map(f => f.price));
+  p.fares = [...p.same, ...(p.mixed && anyHome() && p.mixed.price < least ? [p.mixed] : [])].sort((a, b) => a.price - b.price);
+}
+let pairing = null;       // the background check: { done, all }
+let holdOrder = false, lastOrder = [];
+/** Checks the cheapest places for a cheaper trip that ends at another airport. The list keeps its order meanwhile. */
+async function pairUp(signal, key) {
+  if (!anyHome()) return;
+  const queue = places.filter(p => p.same.length > 1).sort((a, b) => !!b.mixed - !!a.mixed || a.fares[0].price - b.fares[0].price).slice(0, 24);
+  if (!queue.length) return;
+  const mine = (pairing = { done: 0, all: queue.length }), next = [...queue];
+  const show = () => { if (open || tips != null || showSaved) return renderProgress(); holdOrder = true; render(); holdOrder = false; };
+  await Promise.all([1, 2, 3].map(async () => {
+    while (next.length && pairing === mine) {
+      const p = next.shift();
+      try { p.mixed = (await api('mixed', { ...asked, to: p.key }, signal)).trip; } catch (e) { if (e.status === 503 || signal.aborted) next.length = 0; }
+      if (signal.aborted) return;
+      mine.done++; blend(p); show();
+    }
+  }));
+  if (signal.aborted || pairing !== mine) return;
+  pairing = null;
+  memory.set(key, places.flatMap(p => p.fares));
+  if (scroller().scrollTop < 60 && !open && tips == null) render(); else show();
+}
 async function search() {
   searching?.abort();
   const mine = (searching = new AbortController());
@@ -136,31 +183,82 @@ async function search() {
   history.replaceState(null, '', toLink());
   summaries();
   closeDetail(false);
-  max = null; places = []; showSaved = false; tips = null;
+  max = null; places = []; showSaved = false; tips = null; progress = null; pairing = null;
   if (!state.from.length) { status = 'empty'; return render(true); }
-  status = 'loading';
-  render(true);
   const days = list => list.map(d => WEEKDAYS[d - 1]).join(',');
   const query = { from: state.from.join(','), ...range(), trip: state.trip, currency: state.currency, lang, outDays: days(state.outDays), outTakeOff: spanText(state.outOff), outLand: spanText(state.outLand) };
   if (state.trip === 'return') Object.assign(query, { nightsMin: state.nights[0], nightsMax: state.nights[1], backDays: days(state.backDays), backTakeOff: spanText(state.backOff), backLand: spanText(state.backLand) });
-  try {
-    const fares = await api('fares', query, mine.signal);
-    const byPlace = new Map();
-    for (const f of fares) {
-      if (state.from.includes(f.to)) continue;
-      if (!byPlace.has(f.to)) byPlace.set(f.to, { key: f.to, fares: [] });
-      byPlace.get(f.to).fares.push(f);
-    }
-    places = [...byPlace.values()];
-    status = 'ready';
-    asked = query;
-  } catch (e) {
-    if (mine.signal.aborted) return;
-    status = { 429: 'busy', 503: 'paused' }[e.status] ?? 'failed';
-  }
+  asked = query;
+  const key = JSON.stringify(query), old = memory.get(key), fresh = new Map();
+  const job = (progress = { waiting: [...state.from], found: [], missing: [], since: old?.at });
+  if (old) places = group(old.fares, places);
+  status = places.length ? 'ready' : 'loading';
   render(true);
-  fit();
+  if (places.length) fit(true);
+  let problem = 'failed';
+  await Promise.all(job.waiting.map(async from => {
+    try {
+      const fares = await api('fares', { ...query, from }, mine.signal);
+      if (mine.signal.aborted) return;
+      fresh.set(from, fares);
+      job.found.push([from, new Set(fares.map(f => f.to)).size]);
+    } catch (e) {
+      if (mine.signal.aborted) return;
+      problem = { 429: 'busy', 503: 'paused' }[e.status] ?? 'failed';
+      job.missing.push(from);
+    }
+    job.waiting = job.waiting.filter(c => c !== from);
+    const first = !places.length;
+    // Airports that have not answered keep their earlier prices for now.
+    places = group([...fresh.values(), (old?.fares ?? []).filter(f => !fresh.has(f.from))].flat(), places);
+    status = places.length ? 'ready' : job.waiting.length ? 'loading' : fresh.size ? 'ready' : problem;
+    render(true);
+    if (first && places.length) fit(true); else refit();
+    freshenOpen(from, fresh.get(from));
+  }));
+  if (mine.signal.aborted) return;
+  if (!job.missing.length) { memory.set(key, places.flatMap(p => p.fares)); progress = null; }
+  renderProgress();
+  if (fresh.size > 1) pairUp(mine.signal, key);
 }
+/** The open trip may show an earlier price. Bring it up to date once its airport answers. */
+function freshenOpen(from, fares) {
+  if (!open || showSaved || !fares || open.trip.from !== from || !open.options.includes(open.trip) || mixed(open.trip)) return;
+  const now = fares.find(f => f.to === open.trip.to);
+  if (!now || (tripId(now) === tripId(open.trip) && now.price === open.trip.price)) return;
+  openDetail(now);
+  toast(t('changed'));
+}
+const hour = at => new Intl.DateTimeFormat(locale(), { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'numeric' }), hour: '2-digit', minute: '2-digit' }).format(at);
+const names = codes => codes.map(cityOf).join(', ');
+const flying = () => { const box = el('div', { className: 'flying', 'aria-hidden': 'true' }); box.innerHTML = '<svg viewBox="0 0 24 24"><path d="M21 12c0-.8-.7-1.500-1.500-1.500H15L9.500 2h-2l2.700 8.500H5.500L3.800 8H2.200l1.100 4-1.100 4h1.600l1.700-2.500h4.700L7.500 22h2l5.500-8.500h4.500c.8 0 1.500-.7 1.500-1.500z"/></svg>'; return box; };
+/** A slim line above the list while some prices are still on their way, or did not arrive. */
+function renderProgress() {
+  const box = $('progress'), p = progress ?? { waiting: [], missing: [] }, show = !showSaved && status === 'ready' && (p.waiting.length || p.missing.length || pairing);
+  box.hidden = !show;
+  if (!show) return;
+  if (p.waiting.length || !p.missing.length) {
+    const text = !p.waiting.length ? t('pairing', { n: pairing.done, all: pairing.all }) : p.since ? t('updating', { x: hour(p.since) }) : t('still', { x: names(p.waiting) });
+    if (!box.querySelector('.flying')) box.replaceChildren(el('div', {}, flying(), el('p')));
+    box.querySelector('p').textContent = text;
+  } else {
+    box.replaceChildren(el('div', {}, el('p', {}, p.since ? t('oldPrices', { x: hour(p.since) }) : t('missing', { x: names(p.missing) })), el('button', { type: 'button', className: 'link', onclick: search }, t('retry'))));
+  }
+}
+/** The first wait: which airports have answered, and a look at somewhere warm. */
+let postcard = 0;
+function waitingCard() {
+  const month = addDays(range().start, 12).slice(0, 7), m = Number(month.slice(5)) - 1;
+  const warm = Object.keys(facts).filter(c => facts[c].photo && airports.has(c)).sort((a, b) => facts[b].high[m] - facts[a].high[m]).slice(0, 12);
+  const card = el('li', { className: 'waiting' }, flying(), el('strong', {}, t('askingFrom')),
+    el('ul', {}, ...state.from.map(c => { const done = progress?.found.find(x => x[0] === c); return el('li', { className: done ? 'done' : '' }, done ? t('foundIn', { x: cityOf(c), n: done[1] }) : cityOf(c)); })));
+  if (warm.length) {
+    const code = warm[postcard % warm.length];
+    card.append(el('figure', {}, photo(code), el('figcaption', {}, el('span', {}, t('warmIn', { m: monthName(month) })), el('b', {}, `${cityOf(code)}, ${t('high', { t: facts[code].high[m] })}`))));
+  }
+  return card;
+}
+setInterval(() => { if (status === 'loading' && !showSaved && !document.hidden) { postcard++; $('list').querySelector('figure')?.replaceWith(waitingCard().querySelector('figure') ?? ''); } }, 2600);
 let waiting;
 /** Used while someone is still choosing days or dragging a slider. */
 function searchSoon() { summaries(); clearTimeout(waiting); waiting = setTimeout(search, 450); }
@@ -262,7 +360,8 @@ function tripPop() {
     el('div', { className: 'opts two' }, ...['return', 'oneway'].map(v => choice(t(v), state.trip === v, () => set({ trip: v })))),
     ...(state.trip === 'return' ? [el('h3', {}, t('nightsAway')), count,
       dual('dual', state.nights, [1, MAX_NIGHTS, 1], [t('nightsAway'), t('nightsAway')], nights, ([a, b]) => { count.textContent = a === b ? nights(a) : `${a} – ${nights(b)}`; },
-        v => { state.nights = v; whenPop(); searchSoon(); })] : []));
+        v => { state.nights = v; whenPop(); searchSoon(); }),
+      ...(state.from.length > 1 ? [el('h3', {}, t('backTo')), el('div', { className: 'opts two' }, ...['any', 'same'].map(v => choice(t('home_' + v), state.home === v, () => set({ home: v }))))] : [])] : []));
 }
 function timePop() {
   const strip = key => {
@@ -295,7 +394,7 @@ function chips() {
   input.placeholder = state.from.length < 4 ? t('addAirport') : '';
   input.disabled = state.from.length >= 4;
 }
-function setFrom(list) { state.from = list; chips(); search(); }
+function setFrom(list) { state.from = list; chips(); tripPop(); search(); }
 
 let picked = 0;
 function suggest() {
@@ -387,10 +486,12 @@ function matches(p) {
   return (!q || plain(`${cityOf(f.to)} ${f.city} ${f.to} ${country(f.country)}`).includes(q)) && (!$('country').value || f.country === $('country').value) && (!theme || !!facts[f.to]?.themes.includes(theme));
 }
 const within = f => max == null || f.price <= max;
-const visible = () => places.filter(p => matches(p) && within(p.fares[0])).sort((a, b) => {
+const visible = () => { const list = places.filter(p => matches(p) && within(p.fares[0])).sort(order); if (!holdOrder) lastOrder = list.map(p => p.key); return list; };
+const order = (a, b) => {
+  if (holdOrder) return lastOrder.indexOf(a.key) - lastOrder.indexOf(b.key);
   const x = a.fares[0], y = b.fares[0];
   return ({ date: () => x.out.departs.localeCompare(y.out.departs), time: () => (x.out.minutes ?? 1e4) - (y.out.minutes ?? 1e4), value: () => x.price / x.km - y.price / y.km, warm: () => (weather(y)?.high ?? -99) - (weather(x)?.high ?? -99) })[state.sort]?.() || x.price - y.price;
-});
+};
 /** Price at or under which a fare is in the cheapest quarter of what is on show. */
 function cheapLimit() {
   const prices = (showSaved ? saved : places.filter(matches).map(p => p.fares[0])).map(f => f.price).sort((a, b) => a - b);
@@ -400,12 +501,13 @@ const legRows = f => el('span', { className: 'legs' }, ...[f.out, f.back].filter
 const listItem = (f, ...children) => { const li = el('li', { onmouseenter: () => hover(f.to), onmouseleave: () => hover(null) }, ...children); li.dataset.to = f.to; return li; };
 const headLine = (f, cheap) => el('span', { className: 'head' }, el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price' + (f.price <= cheap ? ' low' : '') }, money(f.price, f.currency)));
 function row(f, change, cheap, label) {
+  const gain = mixed(f) && !showSaved ? Math.min(...(places.find(p => p.key === f.to)?.same ?? []).map(x => x.price)) - f.price : 0;
   const w = weather(f);
-  const about = [country(f.country), state.from.length > 1 || showSaved ? t('fromAirport', { x: cityOf(f.from) }) : '', mixed(f) ? t('homeTo', { x: cityOf(f.home) }) : '', f.back ? nights(f.nights) : '', w ? t('usually', { t: w.high }) : '',
+  const about = [country(f.country), state.from.length > 1 || showSaved ? t('fromAirport', { x: cityOf(f.from) }) : '', mixed(f) && !gain ? t('homeTo', { x: cityOf(f.home) }) : '', f.back ? nights(f.nights) : '', w ? t('usually', { t: w.high }) : '',
     state.sort === 'value' && !showSaved ? t('per100', { p: money((f.price / f.km / (f.back ? 2 : 1)) * 100, f.currency) }) : ''];
   return listItem(f,
     el('button', { type: 'button', className: 'row', onclick: () => openDetail(f) }, photo(f.to, true),
-      el('span', { className: 'body' }, headLine(f, cheap), el('small', {}, about.filter(Boolean).join(', ')), legRows(f), label ? el('span', { className: 'tag' }, label) : null, change ?? null)),
+      el('span', { className: 'body' }, headLine(f, cheap), el('small', {}, about.filter(Boolean).join(', ')), legRows(f), gain > 0 ? el('span', { className: 'tag saving' }, `${t('homeTo', { x: cityOf(f.home) })}, ${t('saves', { p: money(gain, f.currency) })}`) : label ? el('span', { className: 'tag' }, label) : null, change ?? null)),
     keepButton(f));
 }
 function tipCard(f, cheap) {
@@ -422,7 +524,7 @@ function render(newResults = false) {
   $('savedButton').textContent = saved.length ? `${t('saved')} (${saved.length})` : t('saved');
   $('savedButton').setAttribute('aria-pressed', String(showSaved));
   const ready = status === 'ready' && places.length > 0;
-  $('budget').hidden = showSaved || !['loading', 'ready'].includes(status) || (status === 'ready' && !places.length);
+  $('budget').hidden = showSaved || !ready;
   $('csv').hidden = showSaved ? !saved.length : !ready;
   $('share').hidden = showSaved;
   $('savedTitle').hidden = !showSaved; $('savedTitle').textContent = t('savedTrips');
@@ -431,7 +533,7 @@ function render(newResults = false) {
     const keep = $('country').value;
     fillSelect($('country'), [['', t('allCountries')], ...codes], codes.some(c => c[0] === keep) ? keep : '');
   }
-  renderBudget();
+  renderBudget(); renderProgress();
   $('budget').classList.toggle('short', tips != null);
   const known = THEMES.filter(x => places.some(p => facts[p.key]?.themes.includes(x)));
   const at = [...$('themes').children].indexOf(document.activeElement);
@@ -442,7 +544,7 @@ function render(newResults = false) {
   if (showSaved) {
     list.replaceChildren(...(saved.length ? saved.map(f => row(f, priceChange(f))) : [note('noSaved', 'noSavedHint')]));
   } else if (status === 'loading') {
-    list.replaceChildren(...Array.from({ length: 7 }, () => el('li', { className: 'skeleton' })));
+    list.replaceChildren(waitingCard(), ...Array.from({ length: 3 }, () => el('li', { className: 'skeleton' })));
   } else if (status === 'empty') {
     list.replaceChildren(note('noFrom', 'noFromHint'));
   } else if (status !== 'ready') {
@@ -523,31 +625,50 @@ const scroller = () => (phone.matches ? document.scrollingElement : $('panel'));
 let listScroll = 0, listView = null;
 function openDetail(f) {
   if (!open) { listScroll = scroller().scrollTop; listView = map && [map.getCenter(), map.getZoom()]; }
-  const other = places.find(p => p.key === f.to)?.fares.filter(x => !!x.back === !!f.back && x.currency === f.currency) ?? [];
-  const known = places.find(p => p.key === f.to);
-  const options = other.some(x => x.from === f.from) ? [...other, ...(f.back && known?.mixed ? [known.mixed] : [])] : [f];
-  open = { trip: f, side: 'out', options, asking: options.length && known?.mixed === null ? 'noMixed' : '', outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {}, flights: {} };
+  const place = showSaved ? null : places.find(p => p.key === f.to), pairs = place && f.back && anyHome();
+  const other = (place?.fares ?? []).filter(x => !!x.back === !!f.back && x.currency === f.currency);
+  open = { trip: f, side: 'out', place, pairs, options: other.some(x => x.from === f.from) ? other : [f], outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {}, flights: {} };
   $('listView').hidden = true; $('detail').hidden = false;
   renderDetail(); loadMonths(); drawMap();
-  frame([airports.get(f.from), mixed(f) && airports.get(f.home), f].filter(Boolean), 7);
+  frameTrip();
   scroller().scrollTop = phone.matches ? $('panel').offsetTop : 0;
   $('detail').querySelector('.return').focus({ preventScroll: true });
-  if (f.back && options.length > 1 && known && known.mixed === undefined && state.from.length > 1 && !showSaved) setTimeout(() => findMixed(known), 500);
+  if (pairs && !place.pairs) setTimeout(() => loadPairs(place), 250);
 }
-/** Would it be cheaper to fly home to another of the chosen airports? Asked only for a place someone looks at. */
-async function findMixed(place) {
-  if (open?.trip.to !== place.key || place.mixed !== undefined || !places.includes(place)) return;
-  const here = () => open?.trip.to === place.key && !showSaved;
-  open.asking = 'looking'; renderDetail();
-  let found = null, failed = false;
-  try { found = await ask('mixed', { ...asked, to: place.key }); } catch { failed = true; }
-  if (!failed) place.mixed = found;
-  if (!here()) return;
-  open.asking = failed ? '' : 'noMixed';
-  if (!found) return renderDetail();
-  open.asking = '';
-  open.options = [...open.options.filter(o => !mixed(o)), place.mixed];
-  renderDetail();
+/** Prices every way to combine the chosen airports for the open place. */
+async function loadPairs(place) {
+  if (open?.place !== place || place.pairs) return;
+  let list = null;
+  try { list = await ask('combinations', { ...asked, to: place.key }); } catch { /* shown below the table */ }
+  if (list && places.includes(place)) {
+    place.pairs = list;
+    const best = list.filter(mixed).sort((a, b) => a.price - b.price)[0];
+    if (best) { place.mixed = best; blend(place); }
+  }
+  if (open?.place === place) { open.pairsFailed = !list; renderDetail(); }
+}
+/** From (rows) and back to (columns): one press picks a combination. */
+function pairTable() {
+  const { place, trip } = open, best = new Map(), id = (a, b) => a + b;
+  for (const f of [...place.same, ...(place.mixed ? [place.mixed] : []), ...(place.pairs ?? [])]) {
+    const k = id(f.from, f.home ?? f.from);
+    if (!best.has(k) || f.price < best.get(k).price) best.set(k, f);
+  }
+  const loading = !place.pairs && !open.pairsFailed;
+  const rows = state.from.filter(a => loading || state.from.some(b => best.has(id(a, b)))), cols = state.from.filter(b => loading || state.from.some(a => best.has(id(a, b))));
+  const least = Math.min(...[...best.values()].map(f => f.price)), at = id(trip.from, trip.home ?? trip.from);
+  const cell = (a, b) => {
+    const f = best.get(id(a, b));
+    if (!f) return el('td', {}, el('span', { className: loading ? 'wait' : '' }, loading ? '' : '–'));
+    const button = el('button', { type: 'button', className: f.price === least ? 'low' : '', 'aria-pressed': String(id(a, b) === at), 'aria-label': `${cityOf(a)}, ${t('homeTo', { x: cityOf(b) })}, ${money(f.price, f.currency)}`,
+      onclick: () => { openDetail(f); $('detail').querySelector(`[data-day="way${id(a, b)}"]`)?.focus({ preventScroll: true }); } }, money(f.price, f.currency, f.price >= 100));
+    button.dataset.day = 'way' + id(a, b);
+    return el('td', {}, button);
+  };
+  return el('div', { className: 'pairs' }, el('table', {},
+    el('thead', {}, el('tr', {}, el('td', {}), el('th', { colSpan: cols.length, scope: 'colgroup' }, t('backTo'))), el('tr', {}, el('th', { scope: 'col' }, t('alsoFrom')), ...cols.map(c => el('th', { scope: 'col' }, cityOf(c))))),
+    el('tbody', {}, ...rows.map(a => el('tr', {}, el('th', { scope: 'row' }, cityOf(a)), ...cols.map(b => cell(a, b)))))),
+    open.pairsFailed ? el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', onclick: () => { open.pairsFailed = false; renderDetail(); loadPairs(place); } }, t('retry'))) : null);
 }
 function closeDetail(redraw = true) {
   if (!open) return;
@@ -555,7 +676,7 @@ function closeDetail(redraw = true) {
   open = null;
   $('listView').hidden = false; $('detail').hidden = true;
   if (!redraw) return;
-  if (listView) map.setView(...listView);
+  if (listView && map) map.setView(...listView); else fit();
   render();
   scroller().scrollTop = listScroll;
   $('list').querySelector(`[data-to="${to}"] .row`)?.focus({ preventScroll: true });
@@ -645,8 +766,6 @@ function bookingLink(f, side) {
 function renderDetail() {
   const f = open.trip, isReturn = !!open.backMonth, complete = !isReturn || f.back, side = isReturn ? open.side : 'out';
   const active = document.activeElement?.dataset?.day, w = weather(f), about = facts[f.to];
-  const sameWay = (a, b) => a.from === b.from && (a.home ?? a.from) === (b.home ?? b.from);
-  const cheapest = Math.min(...open.options.filter(o => !mixed(o)).map(o => o.price));
   const tab = key => {
     const leg = f[key], [a, b] = ends(f, key);
     const node = el(isReturn ? 'button' : 'div', { className: 'tab', ...(isReturn ? { type: 'button', 'aria-pressed': String(side === key), onclick: () => { open.side = key; renderDetail(); } } : {}) },
@@ -662,9 +781,8 @@ function renderDetail() {
     el('dl', { className: 'facts' },
       ...(w ? [el('div', {}, el('dt', {}, `${t('weather')}, ${monthName(f.out.departs.slice(0, 7)).replace(/ \d{4}$/, '')}`), el('dd', {}, t('high', { t: w.high })), el('dd', {}, t('rain', { n: w.rain })))] : []),
       ...(f.back ? [el('div', {}, el('dt', {}, t('stay')), el('dd', {}, stayText(f)), el('dd', {}, nights(f.nights)))] : [])),
-    ...(open.options.length > 1 ? [el('div', { className: 'origins' }, t('alsoFrom'), ...[...open.options].sort((x, y) => mixed(x) - mixed(y) || x.price - y.price).map(o =>
-      el('button', { type: 'button', 'aria-pressed': String(sameWay(o, f)), onclick: () => openDetail(o) }, `${cityOf(o.from)}${mixed(o) ? `, ${t('homeTo', { x: cityOf(o.home) })}` : ''} ${money(o.price, o.currency)}`,
-        mixed(o) && o.price < cheapest ? el('span', { className: 'saves' }, t('saves', { p: money(cheapest - o.price, o.currency) })) : null)), open.asking ? el('p', {}, t(open.asking)) : null)] : []),
+    open.pairs ? pairTable() : open.options.length > 1 ? el('div', { className: 'origins' }, t('alsoFrom'), ...open.options.map(o =>
+      el('button', { type: 'button', 'aria-pressed': String(o.from === f.from), onclick: () => openDetail(o) }, `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
     el('div', { className: 'tabs', role: 'group' }, tab('out'), isReturn ? tab('back') : null),
     ...monthGrid(side), ...flightList(side),
     complete ? el('p', { className: 'terms' }, t(mixed(f) ? 'mixedNote' : 'bagNote')) : null,
@@ -677,9 +795,24 @@ function renderDetail() {
 
 /* ---------- Map ---------- */
 let map, marks, lines, base;
+/** The map comes after the list, so its big library never holds up the prices. */
+async function loadMap() {
+  const cdn = 'https://cdn.jsdelivr.net/npm/';
+  const css = href => new Promise(done => document.head.prepend(el('link', { rel: 'stylesheet', href, onload: done, onerror: done })));
+  const js = src => new Promise((done, fail) => document.head.append(el('script', { src, onload: done, onerror: fail })));
+  try {
+    const drawn = js(cdn + 'maplibre-gl@4.7.1/dist/maplibre-gl.js');
+    drawn.catch(() => {});
+    await Promise.all([css(cdn + 'leaflet@1.9.4/dist/leaflet.css'), js(cdn + 'leaflet@1.9.4/dist/leaflet.js')]);
+    startMap(); mapLanguage(); drawMap();
+    if (open) frameTrip(); else if (places.length) fit(true);
+    await Promise.all([drawn, css(cdn + 'maplibre-gl@4.7.1/dist/maplibre-gl.css')]);
+    await js(cdn + '@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js');
+    base = L.maplibreGL({ style: mapStyle(lang) }).addTo(map);
+  } catch { $('key').textContent = t('noMap'); }       // no network or no WebGL: the list still works
+}
 const icons = new Map();   // destination -> marker
 function startMap() {
-  if (!window.L) { $('key').textContent = t('noMap'); return; }
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   map = L.map('map', { zoomControl: false, minZoom: 3, maxZoom: 12, zoomSnap: 0.5, zoomAnimation: !calm, fadeAnimation: !calm, maxBounds: [[0, -110], [78, 90]] }).setView([48, 6], 4.5);
   const zoom = L.control.zoom({ position: 'bottomright' }).addTo(map).getContainer();
@@ -692,7 +825,6 @@ function startMap() {
   lines = L.layerGroup().addTo(map);
   marks = L.layerGroup().addTo(map);
   map.on('zoomend', drawMap);
-  try { base = L.maplibreGL({ style: mapStyle(lang) }).addTo(map); } catch { $('key').textContent = t('noMap'); }   // no WebGL: prices still show
 }
 function mapLanguage() {
   if (!map) return;
@@ -776,12 +908,17 @@ function arc(a, b) {
   });
 }
 /** Shows all the given points in the part of the map the panel leaves free. */
-function frame(points, maxZoom) {
+function frame(points, maxZoom, still = false) {
   if (!map || points.length < 2) return;
   const top = phone.matches ? 40 : $('search').offsetHeight + 60;
-  map.fitBounds(points.map(p => [p.lat, p.lng]), { paddingTopLeft: [phone.matches ? 40 : 500, top], paddingBottomRight: [phone.matches ? 40 : 70, 60], maxZoom });
+  map.fitBounds(points.map(p => [p.lat, p.lng]), { paddingTopLeft: [phone.matches ? 40 : 500, top], paddingBottomRight: [phone.matches ? 40 : 70, 60], maxZoom, ...(still ? { animate: false } : {}) });
 }
-const fit = () => frame([...state.from.map(c => airports.get(c)).filter(Boolean), ...places.map(p => p.fares[0])], 6);
+const frameTrip = () => { const f = open.trip; frame([airports.get(f.from), mixed(f) && airports.get(f.home), f].filter(Boolean), 7); };
+let fitted = '';
+const view = () => map && map.getCenter().toString() + map.getZoom();
+/** Shows every place. While results still arrive it follows them, unless someone has moved the map. */
+const refit = () => { if (map && !open && view() === fitted) fit(true); };
+const fit = (still = false) => { frame([...state.from.map(c => airports.get(c)).filter(Boolean), ...places.map(p => p.fares[0])], 6, still); fitted = view(); };
 
 /* ---------- Extras ---------- */
 let toastTimer;
@@ -825,23 +962,30 @@ document.addEventListener('keydown', e => {
   if (shown) { openPop(null); shown.focus(); } else if (open) closeDetail();
 });
 
+function useAirports(list) {
+  airports = new Map(list.map(x => {
+    const a = { ...x, name: x.name.trim() };
+    const slovak = SLOVAK_AIRPORTS[a.code];             // found by either name, in any language
+    return [a.code, { ...a, name: (lang === 'sk' && slovak) || a.name, aliases: [...a.aliases, a.name, ...(slovak ? [slovak] : [])] }];
+  }));
+}
 async function start() {
-  labels(); status = 'loading'; render();
+  labels(); status = 'loading'; progress = null; render();
+  const key = 'ss4-airports-' + lang, kept = store.get(key, null), mine = lang;
+  const load = async () => { const list = await api('airports', { lang: mine }); store.set(key, { at: Date.now(), list }); return list; };
   try {
-    airports = new Map((await api('airports', { lang })).map(a => {
-      const slovak = SLOVAK_AIRPORTS[a.code];           // found by either name, in any language
-      return [a.code, { ...a, name: (lang === 'sk' && slovak) || a.name, aliases: [...a.aliases, a.name, ...(slovak ? [slovak] : [])] }];
-    }));
+    useAirports(kept?.list ?? await load());
   } catch (e) {
     status = { 429: 'busy', 503: 'paused' }[e.status] ?? 'failed';
     return render();
   }
+  if (lang !== mine) return;
+  if (kept && Date.now() - kept.at > 864e5) load().catch(() => {});   // ready for the next visit
   state.from = state.from.filter(c => airports.has(c));
   chips();
   await search();
 }
-startMap();
-mapLanguage();
 // Photos and weather are an extra: without them the list still works.
 fetch('places.json').then(x => (x.ok ? x.json() : {})).then(d => { facts = d; if (!open) render(); }, () => {});
 start();
+loadMap();

@@ -1,10 +1,16 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddMemoryCache();
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;   // nothing secret is ever sent, so this is safe
+    o.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "image/svg+xml"];
+});
 builder.Services.AddSingleton<Ryanair>();
 builder.Services.AddHttpClient(Ryanair.HttpName, client =>
 {
@@ -19,7 +25,7 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("api", ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -29,6 +35,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseRateLimiter();
@@ -71,7 +78,14 @@ api.MapGet("/fares", async ([AsParameters] Search search, Ryanair ryanair, Cance
 api.MapGet("/mixed", async ([AsParameters] Search search, string to, Ryanair ryanair, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
-    return Results.Ok(await ryanair.MixedAsync(origins, Input.Iata(to), query, search.Lang, ct));
+    Ryanair.WorkQuietly();
+    return new { trip = await ryanair.MixedAsync(origins, Input.Iata(to), query, search.Lang, ct) };
+});
+
+api.MapGet("/combinations", async ([AsParameters] Search search, string to, Ryanair ryanair, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    return await ryanair.CombinationsAsync(origins, Input.Iata(to), query, search.Lang, ct);
 });
 
 api.MapGet("/calendar", async (string from, string to, string month, string? takeOff, string? land, string? currency, Ryanair ryanair, CancellationToken ct) =>
@@ -80,6 +94,13 @@ api.MapGet("/calendar", async (string from, string to, string month, string? tak
 
 api.MapGet("/flights", async (string from, string to, string date, string? currency, Ryanair ryanair, CancellationToken ct) =>
     await ryanair.FlightsAsync(Input.Iata(from), Input.Iata(to), Input.Date(date), Input.Currency(currency), ct));
+
+// Have the airport list ready before the first visitor asks for it.
+app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+{
+    try { await app.Services.GetRequiredService<Ryanair>().AirportsAsync("en", CancellationToken.None); }
+    catch (Exception e) { app.Logger.LogWarning("The airport list is not ready yet: {Message}", e.Message); }
+}));
 
 app.Run();
 

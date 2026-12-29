@@ -11,7 +11,8 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 - **Čas odletu aj pristátia.** Pre cestu tam aj späť si na páse oblohy nastavíte, kedy chcete odletieť a kedy pristáť.
 - **Vyberte za mňa.** Tri tipy podľa ceny, zvyčajného počasia, času na mieste a pohodlných hodín letu. Pravidlá sú v `app.js` (`ranked`), žiadna AI.
 - **Druh cesty:** pláž, mesto, pamiatky, príroda, zábava alebo lyžovačka.
-- **Odlet z jedného letiska, návrat na iné,** ak je to lacnejšie než bežná spiatočná cesta.
+- **Kombinácie letísk.** Napríklad z Viedne do Dublinu a späť do Bratislavy. V detaile je tabuľka všetkých dvojíc odlet a návrat, v zozname sa najlacnejších 24 miest overuje na pozadí.
+- **Rýchle načítanie.** Posledné výsledky sa ukážu hneď s časom, kedy platili, a ceny sa medzitým obnovia. Výsledky prichádzajú po letiskách.
 - **Fotka a zvyčajné počasie** každého miesta.
 - **Presné dátumy, dni v týždni a počet nocí** od 1 do 21.
 - **Všetky lety v daný deň** s cenou, nielen ten najlacnejší.
@@ -43,7 +44,7 @@ Fotky, počasie a druhy ciest sú v `wwwroot/places.json`. Obnoví ich `python t
 
 | Súbor | Obsah |
 |---|---|
-| `Program.cs` | Nastavenie servera, päť API endpointov a kontrola vstupov |
+| `Program.cs` | Nastavenie servera, šesť API endpointov a kontrola vstupov |
 | `Ryanair.cs` | Komunikácia s Ryanairom, cache a výpočet dĺžky letu |
 | `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
 | `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
@@ -58,7 +59,8 @@ Limit je 120 požiadaviek za minútu na jedného návštevníka.
 |---|---|
 | `GET /api/airports` | `lang` |
 | `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `backBy` (návrat najneskôr), `outTakeOff`, `outLand`, `backTakeOff`, `backLand` (miestny čas, napr. `0600-1200`), `currency`, `lang` |
-| `GET /api/mixed` | rovnaké ako `/api/fares` a `to`. Najlacnejšia cesta s návratom na iné z letísk vo `from`, alebo `null` |
+| `GET /api/mixed` | rovnaké ako `/api/fares` a `to`. V `trip` je najlacnejšia cesta s návratom na iné z letísk vo `from`, alebo `null` |
+| `GET /api/combinations` | rovnaké ako `/api/mixed`. Najlacnejšia cesta pre každú dvojicu letísk |
 | `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `takeOff`, `land`, `currency` |
 | `GET /api/flights` | `from`, `to`, `date` (`2027-02-14`), `currency` |
 

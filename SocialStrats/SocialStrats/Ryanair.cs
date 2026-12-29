@@ -39,7 +39,7 @@ record struct LegTimes(Span Departs, Span Arrives)
         foreach (var day in (int[])[0, 1440])
         {
             int from = Math.Max(Departs.From, Arrives.From - shift + day), to = Math.Min(Departs.To, Arrives.To - shift + day);
-            if (from <= to) yield return new Span(from, to);
+            if (from <= to && from < 1440) yield return new Span(from, to);   // 24:00 is not a time Ryanair knows
         }
     }
 }
@@ -61,6 +61,15 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     {
         TokenLimit = 40, TokensPerPeriod = 2, ReplenishmentPeriod = TimeSpan.FromMilliseconds(250), QueueLimit = 400,
     });
+    // Background work gets half of that pace, so someone who clicks never waits behind it.
+    readonly TokenBucketRateLimiter slowPace = new(new()
+    {
+        TokenLimit = 10, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromMilliseconds(250), QueueLimit = 400,
+    });
+    static readonly AsyncLocal<bool> Quiet = new();
+    /// <summary>Marks everything the current request asks for as background work.</summary>
+    public static void WorkQuietly() => Quiet.Value = true;
+
     // After a refusal nothing is sent for a while. Asking again at once would only make the block longer.
     static readonly TimeSpan Rest = TimeSpan.FromMinutes(5);
     DateTime restUntil = DateTime.MinValue;
@@ -155,39 +164,98 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
                              from h in homeward
                              where h.To != o.From && o.Price + h.Price < ordinary
                              orderby o.Price + h.Price
-                             select (Leave: o.From, Home: h.To)).Take(2);
+                             select (Leave: o.From, Home: h.To)).Take(3);
 
-            var found = await Task.WhenAll(promising.Select(async x =>
-            {
-                var ways = await Task.WhenAll(DaysAsync(x.Leave, place, q.Start, q.End, q.OutDays, q.Out), DaysAsync(place, x.Home, q.Start, q.BackBy, q.BackDays, q.Back));
-                var best = (from o in ways[0]
-                            from b in ways[1]
-                            let nights = Day(b.Departs).DayNumber - Day(o.Departs).DayNumber
-                            where nights >= q.NightsMin && nights <= q.NightsMax && o.Price + b.Price < ordinary
-                            orderby o.Price + b.Price, o.Departs
-                            select (Out: o, Back: b, Nights: nights)).FirstOrDefault();
-                if (best.Out == null) return null;
-                Airport leave = airports[x.Leave], home = airports[x.Home];
-                return new Fare(leave.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(leave, there)),
-                    best.Out.Price + best.Back.Price, q.Currency, AsLeg(best.Out, leave, there), AsLeg(best.Back, there, home), best.Nights, home.Code);
-            }));
-            return found.OfType<Fare>().MinBy(f => f.Price);
+            var trips = await PairAsync(promising.ToList(), there, airports, q, ct);
+            return trips.Where(f => f.Price < ordinary).MinBy(f => f.Price);
         });
+    }
 
-        async Task<List<DayFare>> DaysAsync(string from, string to, DateOnly first, DateOnly last, string weekdays, LegTimes times)
+    /// <summary>The cheapest trip to one place for every pair of the airports: leave from one, land at any.</summary>
+    public async Task<List<Fare>> CombinationsAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
+    {
+        if (!q.Return || origins.Contains(place)) return [];
+        return (await cache.GetOrCreateAsync($"pairs:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
         {
-            var months = new List<DateOnly>();
-            for (var m = new DateOnly(first.Year, first.Month, 1); m <= last; m = m.AddMonths(1)) months.Add(m);
-            var days = await Task.WhenAll(months.Select(m => CalendarAsync(from, to, m, q.Currency, times, ct)));
-            return days.SelectMany(d => d).Where(d => Day(d.Date) >= first && Day(d.Date) <= last
-                && (weekdays == "" || weekdays.Split(',').Contains(Day(d.Date).DayOfWeek.ToString().ToUpperInvariant()))).ToList();
+            entry.AbsoluteExpirationRelativeToNow = FareLife;
+            var airports = await AirportsAsync(lang, ct);
+            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Ryanair does not fly there.");
+            return await PairAsync([.. from o in origins from h in origins select (o, h)], there, airports, q, ct);
+        }))!;
+    }
+
+    /// <summary>A day on which a flight may suit. Until <see cref="Fare"/> is known, its price is only the least it can be.</summary>
+    class DayOption(string date, decimal least, DayFare? fare, List<Flight> others)
+    {
+        public readonly int Number = Day(date).DayNumber;
+        public string Date => date;
+        public decimal? Least = least;          // null when nothing on this day can be booked
+        public DayFare? Fare = fare;
+        public List<Flight> Others => others;
+    }
+
+    async Task<List<Fare>> PairAsync(List<(string Leave, string Home)> pairs, Airport there, IReadOnlyDictionary<string, Airport> airports, FareQuery q, CancellationToken ct)
+    {
+        var outs = pairs.Select(p => p.Leave).Distinct().ToDictionary(o => o, o => OptionsAsync(o, there.Code, q.Start, q.End, q.OutDays, q.Out, q.Currency, ct));
+        var backs = pairs.Select(p => p.Home).Distinct().ToDictionary(h => h, h => OptionsAsync(there.Code, h, q.Start, q.BackBy, q.BackDays, q.Back, q.Currency, ct));
+        await Task.WhenAll([.. outs.Values, .. backs.Values]);
+
+        var trips = new List<Fare>();
+        foreach (var (leave, home) in pairs)
+        {
+            var back = (await backs[home]).ToLookup(b => b.Number);
+            while (true)
+            {
+                var best = (from o in await outs[leave]
+                            where o.Least != null
+                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
+                            from b in back[o.Number + nights]
+                            where b.Least != null && (o.Fare == null || b.Fare == null || string.CompareOrdinal(b.Fare.Departs, o.Fare.Arrives) > 0)
+                            orderby o.Least + b.Least, o.Number
+                            select (Out: o, Back: b)).FirstOrDefault();
+                if (best.Out == null) break;
+                // Look up real prices only for days that could be the cheapest. That saves most of the requests.
+                if (best.Out.Fare == null) { await SettleAsync(best.Out, leave, there.Code, q.Currency, ct); continue; }
+                if (best.Back.Fare == null) { await SettleAsync(best.Back, there.Code, home, q.Currency, ct); continue; }
+                Airport from = airports[leave], to = airports[home];
+                trips.Add(new Fare(from.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(from, there)),
+                    best.Out.Fare.Price + best.Back.Fare.Price, q.Currency, AsLeg(best.Out.Fare, from, there), AsLeg(best.Back.Fare, there, to),
+                    best.Back.Number - best.Out.Number, to.Code));
+                break;
+            }
         }
+        return trips;
 
         static Leg AsLeg(DayFare d, Airport from, Airport to) => new(d.Departs, d.Arrives, Minutes(d.Departs, from.TimeZone, d.Arrives, to.TimeZone), d.Price, "");
     }
 
+    async Task<List<DayOption>> OptionsAsync(string from, string to, DateOnly first, DateOnly last, string weekdays, LegTimes times, string currency, CancellationToken ct)
+    {
+        var months = new List<DateOnly>();
+        for (var m = new DateOnly(first.Year, first.Month, 1); m <= last; m = m.AddMonths(1)) months.Add(m);
+        var found = await Task.WhenAll(months.Select(async m =>
+        {
+            var days = (await CalendarAsync(from, to, m, currency, LegTimes.Any, ct)).Where(d => Day(d.Date) >= first && Day(d.Date) <= last
+                && (weekdays == "" || weekdays.Split(',').Contains(Day(d.Date).DayOfWeek.ToString().ToUpperInvariant()))).ToList();
+            var timetable = days.All(d => times.Fits(d.Departs, d.Arrives)) ? [] : await TimetableAsync(from, to, m, ct);
+            return days.Select(d => times.Fits(d.Departs, d.Arrives)
+                    ? new DayOption(d.Date, d.Price, d, [])
+                    : new DayOption(d.Date, d.Price, null, [.. timetable.Where(f => f.Departs.StartsWith(d.Date) && times.Fits(f.Departs, f.Arrives))]))
+                .Where(o => o.Fare != null || o.Others.Count > 0);
+        }));
+        return [.. found.SelectMany(x => x)];
+    }
+
+    async Task SettleAsync(DayOption day, string from, string to, string currency, CancellationToken ct)
+    {
+        var priced = await Task.WhenAll(day.Others.Select(f => PriceAsync(from, to, f, currency, ct)));
+        var best = priced.Where(f => f.Price != null).MinBy(f => f.Price);
+        day.Least = best?.Price;
+        day.Fare = best == null ? null : new DayFare(day.Date, best.Departs, best.Arrives, best.Price!.Value);
+    }
+
     static IEnumerable<Span> Tighten(IEnumerable<Span> spans, int by) =>
-        spans.Select(s => new Span(s.From + by, s.To - by)).Where(s => s.From <= s.To);
+        spans.Select(s => new Span(s.From + by, s.To - by)).Where(s => s.From <= s.To && s.From < 1440);
 
     async Task<List<Fare>> ReadFaresAsync(Airport home, IReadOnlyDictionary<string, Airport> airports, FareQuery q,
         Span takeOff, Span backTakeOff, string onlyTo, CancellationToken ct)
@@ -353,6 +421,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     async Task<JsonDocument> GetAsync(string url, CancellationToken ct)
     {
         if (DateTime.UtcNow < restUntil) throw new Refused();
+        if (Quiet.Value) (await slowPace.AcquireAsync(1, ct)).Dispose();
         using var lease = await pace.AcquireAsync(1, ct);
         if (!lease.IsAcquired) throw new HttpRequestException("Too many requests are waiting.");
         await gate.WaitAsync(ct);
