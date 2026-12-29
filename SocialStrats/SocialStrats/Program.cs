@@ -12,7 +12,9 @@ builder.Services.AddResponseCompression(o =>
     o.MimeTypes = [.. ResponseCompressionDefaults.MimeTypes, "image/svg+xml"];
 });
 builder.Services.AddSingleton<Ryanair>();
-builder.Services.AddHttpClient(Ryanair.HttpName, client =>
+builder.Services.AddSingleton<Wizz>();
+builder.Services.AddSingleton<Planner>();
+builder.Services.AddHttpClient(Courier.HttpName, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(20);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; SocialStrats/2.0)");
@@ -25,7 +27,7 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("api", ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -60,45 +62,64 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
     catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException
                               || (e is TaskCanceledException && !ctx.HttpContext.RequestAborted.IsCancellationRequested))
     {
-        app.Logger.LogWarning(e, "Ryanair request failed");
-        return Results.Json(new { error = "Ryanair did not answer." }, statusCode: StatusCodes.Status502BadGateway);
+        app.Logger.LogWarning(e, "An airline request failed");
+        return Results.Json(new { error = "The airline did not answer." }, statusCode: StatusCodes.Status502BadGateway);
     }
 });
 
-api.MapGet("/airports", async (string? lang, Ryanair ryanair, CancellationToken ct) =>
-    (await ryanair.AirportsAsync(lang, ct)).Values.OrderBy(a => a.Name));
+api.MapGet("/airports", async (string? lang, Planner planner, CancellationToken ct) =>
+    (await planner.AirportsAsync(lang, ct)).Values.OrderBy(a => a.Name));
 
+// Ryanair answers for all places at once.
 api.MapGet("/fares", async ([AsParameters] Search search, Ryanair ryanair, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
+    if (!query.Airlines.Contains("FR")) return Results.Ok(Array.Empty<Fare>());
     var perOrigin = await Task.WhenAll(origins.Select(o => ryanair.FaresAsync(o, query, search.Lang, ct)));
     return Results.Ok(perOrigin.SelectMany(f => f).OrderBy(f => f.Price));
 });
 
-api.MapGet("/mixed", async ([AsParameters] Search search, string to, Ryanair ryanair, CancellationToken ct) =>
+// Wizz Air has to be asked place by place, so the page gets a quick first answer and then the prices a few places at a time.
+api.MapGet("/wizz/places", async ([AsParameters] Search search, Planner planner, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
-    Ryanair.WorkQuietly();
-    return new { trip = await ryanair.MixedAsync(origins, Input.Iata(to), query, search.Lang, ct) };
+    return await planner.WizzStartAsync(origins[0], query, search.Lang, ct);
 });
-
-api.MapGet("/combinations", async ([AsParameters] Search search, string to, Ryanair ryanair, CancellationToken ct) =>
+api.MapGet("/wizz/fares", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
-    return await ryanair.CombinationsAsync(origins, Input.Iata(to), query, search.Lang, ct);
+    var places = to.Split(',').Select(Input.Iata).Distinct().ToArray();
+    Courier.WorkQuietly();
+    if (places.Length > 10) throw new BadInput("Ask for at most 10 places at once.");
+    return await planner.WizzFaresAsync(origins[0], places, query, search.Lang, ct);
 });
 
-api.MapGet("/calendar", async (string from, string to, string month, string? takeOff, string? land, string? currency, Ryanair ryanair, CancellationToken ct) =>
-    await ryanair.CalendarAsync(Input.Iata(from), Input.Iata(to), Input.Date(month + "-01"), Input.Currency(currency),
-        new LegTimes(Input.Span(takeOff), Input.Span(land)), ct));
+// Slower than the plain searches, so the page asks for it afterwards.
+api.MapGet("/mixed", async ([AsParameters] Search search, string to, string? home, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    Courier.WorkQuietly();
+    return new { trip = await planner.MixedAsync(origins, Input.Iata(to), home == "same", query, search.Lang, ct) };
+});
 
-api.MapGet("/flights", async (string from, string to, string date, string? currency, Ryanair ryanair, CancellationToken ct) =>
-    await ryanair.FlightsAsync(Input.Iata(from), Input.Iata(to), Input.Date(date), Input.Currency(currency), ct));
+api.MapGet("/combinations", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    return await planner.CombinationsAsync(origins, Input.Iata(to), query, search.Lang, ct);
+});
 
-// Have the airport list ready before the first visitor asks for it.
+// back is true for the way home. Wizz Air then uses the currency of the airport where the trip began.
+api.MapGet("/calendar", async (string from, string to, string month, bool? back, string? takeOff, string? land, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
+    await planner.CalendarAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Date(month + "-01"), Input.Currency(currency),
+        new LegTimes(Input.Span(takeOff), Input.Span(land)), Input.Airlines(airlines), ct));
+
+api.MapGet("/flights", async (string from, string to, string date, bool? back, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
+    await planner.FlightsAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Date(date), Input.Currency(currency), Input.Airlines(airlines), ct));
+
+// Have the airport names ready before the first visitor asks for it.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
 {
-    try { await app.Services.GetRequiredService<Ryanair>().AirportsAsync("en", CancellationToken.None); }
+    try { foreach (var lang in new[] { "en", "sk", "de" }) await app.Services.GetRequiredService<Planner>().AirportsAsync(lang, CancellationToken.None); }
     catch (Exception e) { app.Logger.LogWarning("The airport list is not ready yet: {Message}", e.Message); }
 }));
 
@@ -108,7 +129,7 @@ class BadInput(string message) : Exception(message);
 
 /// <summary>The search as it arrives in the address.</summary>
 record Search(string From, string Start, string End, string? Trip, int? NightsMin, int? NightsMax, string? OutDays, string? BackDays, string? BackBy,
-    string? OutTakeOff, string? OutLand, string? BackTakeOff, string? BackLand, string? Currency, string? Lang)
+    string? OutTakeOff, string? OutLand, string? BackTakeOff, string? BackLand, string? Currency, string? Lang, string? Airlines)
 {
     public (string[] Origins, FareQuery Query) Read()
     {
@@ -126,7 +147,7 @@ record Search(string From, string Start, string End, string? Trip, int? NightsMi
         var home = string.IsNullOrEmpty(BackBy) ? last.AddDays(most) : Input.Date(BackBy);
         if (home < first) throw new BadInput("The return has to be after the departure.");
         return (origins, new FareQuery(first, last, home, Trip == "return", min, most, Input.Days(OutDays), Input.Days(BackDays), Input.Currency(Currency),
-            new LegTimes(Input.Span(OutTakeOff), Input.Span(OutLand)), new LegTimes(Input.Span(BackTakeOff), Input.Span(BackLand))));
+            new LegTimes(Input.Span(OutTakeOff), Input.Span(OutLand)), new LegTimes(Input.Span(BackTakeOff), Input.Span(BackLand)), Input.Airlines(Airlines)));
     }
 }
 
@@ -134,6 +155,8 @@ static class Input
 {
     static readonly string[] Currencies = ["EUR", "GBP", "USD", "CZK", "PLN", "HUF", "CHF", "SEK"];
 
+    /// <summary>FR is Ryanair and W6 is Wizz Air. Nothing given means both.</summary>
+    public static string Airlines(string? s) => s switch { null or "" or "FR,W6" => "FR,W6", "FR" or "W6" => s, _ => throw new BadInput("Unknown airline.") };
     public static string Iata(string value)
     {
         value = value.Trim().ToUpperInvariant();

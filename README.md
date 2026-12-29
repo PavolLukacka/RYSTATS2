@@ -1,4 +1,4 @@
-# SocialStrats - kam sa dá letieť s Ryanairom za váš rozpočet
+# SocialStrats - kam sa dá letieť s Ryanairom a Wizz Airom za váš rozpočet
 
 ![Mapa s cenami spiatočných letov z Bratislavy a Viedne](docs/app.jpg)
 
@@ -8,9 +8,10 @@ SocialStrats ukáže na jednej mape všetky miesta, kam sa dá letieť, aj s cen
 
 ## Čo aplikácia vie
 
-- **Čas odletu aj pristátia.** Pre cestu tam aj späť si na páse oblohy nastavíte, kedy chcete odletieť a kedy pristáť.
+- **Čas odletu aj pristátia.** Pre cestu tam aj späť si na páse oblohy nastavíte, kedy chcete odletieť a kedy pristáť. Farby oblohy zodpovedajú skutočnému východu a západu slnka v daný deň na danom letisku.
 - **Vyberte za mňa.** Tri tipy podľa ceny, zvyčajného počasia, času na mieste a pohodlných hodín letu. Pravidlá sú v `app.js` (`ranked`), žiadna AI.
 - **Druh cesty:** pláž, mesto, pamiatky, príroda, zábava alebo lyžovačka.
+- **Ryanair aj Wizz Air.** Dajú sa aj kombinovať, napríklad tam s jedným a späť s druhým, alebo si vyberiete len jednu spoločnosť.
 - **Kombinácie letísk.** Napríklad z Viedne do Dublinu a späť do Bratislavy. V detaile je tabuľka všetkých dvojíc odlet a návrat, v zozname sa najlacnejších 24 miest overuje na pozadí.
 - **Rýchle načítanie.** Posledné výsledky sa ukážu hneď s časom, kedy platili, a ceny sa medzitým obnovia. Výsledky prichádzajú po letiskách.
 - **Fotka a zvyčajné počasie** každého miesta.
@@ -44,8 +45,10 @@ Fotky, počasie a druhy ciest sú v `wwwroot/places.json`. Obnoví ich `python t
 
 | Súbor | Obsah |
 |---|---|
-| `Program.cs` | Nastavenie servera, šesť API endpointov a kontrola vstupov |
-| `Ryanair.cs` | Komunikácia s Ryanairom, cache a výpočet dĺžky letu |
+| `Program.cs` | Nastavenie servera, osem API endpointov a kontrola vstupov |
+| `Ryanair.cs`, `Wizz.cs` | Ceny a letiská jednotlivých spoločností, cache a výpočet dĺžky letu |
+| `Planner.cs` | Spája obe spoločnosti a hľadá kombinácie letísk |
+| `Courier.cs` | Odosiela požiadavky slušným tempom |
 | `wwwroot/index.html`, `app.css`, `app.js` | Celé rozhranie, bez frameworku a bez build kroku |
 | `wwwroot/i18n.js` | Všetky texty v troch jazykoch a slovenské názvy letísk |
 
@@ -53,33 +56,40 @@ Mapa používa Leaflet a MapLibre s bezplatnými dlaždicami [OpenFreeMap](https
 
 ## API
 
-Limit je 120 požiadaviek za minútu na jedného návštevníka.
+Limit je 600 požiadaviek za minútu na jedného návštevníka.
 
 | Endpoint | Parametre |
 |---|---|
 | `GET /api/airports` | `lang` |
 | `GET /api/fares` | `from` (1 až 4 kódy, napr. `BTS,VIE`), `start`, `end`, `trip` (`return` alebo `oneway`), `nightsMin`, `nightsMax`, `outDays`, `backDays` (napr. `FRIDAY,SATURDAY`), `backBy` (návrat najneskôr), `outTakeOff`, `outLand`, `backTakeOff`, `backLand` (miestny čas, napr. `0600-1200`), `currency`, `lang` |
+| `GET /api/wizz/places` | rovnaké ako `/api/fares` (jedno letisko). Rýchla prvá odpoveď Wizz Airu: `fares` sú nájdené cesty, `places` miesta na ďalšie overenie, `complete` či je odpoveď úplná |
+| `GET /api/wizz/fares` | rovnaké ako `/api/fares` (jedno letisko) a `to` (najviac 10 miest) |
 | `GET /api/mixed` | rovnaké ako `/api/fares` a `to`. V `trip` je najlacnejšia cesta s návratom na iné z letísk vo `from`, alebo `null` |
 | `GET /api/combinations` | rovnaké ako `/api/mixed`. Najlacnejšia cesta pre každú dvojicu letísk |
-| `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `takeOff`, `land`, `currency` |
-| `GET /api/flights` | `from`, `to`, `date` (`2027-02-14`), `currency` |
+| `GET /api/calendar` | `from`, `to`, `month` (`2027-02`), `back` (`true` pre cestu späť), `takeOff`, `land`, `currency` |
+| `GET /api/flights` | `from`, `to`, `date` (`2027-02-14`), `back`, `currency` |
 
-Letiská sa pamätajú 12 hodín, letový poriadok 3 hodiny, ceny 15 minút.
+Všetky okrem `airports` berú aj `airlines` (`FR` je Ryanair, `W6` je Wizz Air, bez neho obe). `/api/fares` vracia len Ryanair.
+
+Letiská sa pamätajú 12 hodín, letový poriadok 3 hodiny, ceny Ryanairu 15 a Wizz Airu 45 minút.
 
 Ryanair vie filtrovať len podľa času odletu. Čas pristátia preto server prepočíta na čas odletu podľa trvania každej trasy a výsledok ešte raz skontroluje.
 
-Server posiela Ryanairu najviac 40 požiadaviek naraz a potom 8 za sekundu. Ak ho Ryanair odmietne, päť minút sa nepýta a vráti chybu 503.
+Wizz Air dáva ceny po trasách, najviac 42 dní naraz, preto sa automaticky overia len najsľubnejšie miesta a ostatné na kliknutie. Pri krátkom období stačí jedna otázka na deň pre všetky miesta naraz. Kurzy mien sú z [open.er-api.com](https://www.exchangerate-api.com).
+
+Ryanair dostane najviac 40 požiadaviek naraz a potom 8 za sekundu, Wizz Air 40 a potom jednu za tri sekundy (viac nedovolí). Hľadanie na pozadí má pomalšie tempo, aby kliknutia nečakali. Po odmietnutí sa server Ryanaira päť minút a Wizz Airu minútu nepýta a vráti chybu 503.
 
 ## Obmedzenia
 
-- Dáta sú z verejného, ale neoficiálneho API Ryanairu. Môže sa kedykoľvek zmeniť alebo prestať fungovať.
-- Ceny sú pre jedného dospelého s malou batožinou. Konečnú cenu určuje Ryanair pri rezervácii.
+- Dáta sú z verejného, ale neoficiálnych API Ryanairu a Wizz Airu. Môžu sa kedykoľvek zmeniť alebo prestať fungovať.
+- Ceny sú pre jedného dospelého s malou batožinou. Konečnú cenu určuje letecká spoločnosť pri rezervácii.
+- Wizz Air udáva jednu cenu na deň a účtuje v mene letiska odletu (z Budapešti vo forintoch). Aplikácia ju prepočíta denným kurzom.
 - Hľadanie ukáže pre každé miesto najlacnejší termín. Ostatné dni sú v kalendári.
-- Projekt nie je spojený s Ryanairom.
+- Projekt nie je spojený s Ryanairom ani Wizz Airom.
 
 ## Licencia
 
-Projekt slúži na osobné a študijné účely. Nie je oficiálne spojený so spoločnosťou Ryanair DAC a Ryanair ho nijako nepodporuje.
+Projekt slúži na osobné a študijné účely. Nie je oficiálne spojený so spoločnosťami Ryanair DAC a Wizz Air a žiadna z nich ho nijako nepodporuje.
 
 ---
 

@@ -1,0 +1,284 @@
+using Microsoft.Extensions.Caching.Memory;
+using static Ryanair;
+
+record WizzStart(Fare[] Fares, string[] Places, bool Complete);
+
+/// <summary>Puts the airlines together: one airport list, one calendar, and trips that may mix airports and airlines.</summary>
+class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> log)
+{
+    public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct) =>
+        (await cache.GetOrCreateAsync($"all-airports:{lang}", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+            var all = (await ryanair.AirportsAsync(lang, ct)).ToDictionary();
+            try
+            {
+                foreach (var (code, a) in await wizz.AirportsAsync(lang, ct))
+                    all[code] = all.TryGetValue(code, out var known) ? known with { Airlines = ["FR", "W6"], Aliases = [.. known.Aliases, a.Name] } : a;
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log.LogWarning("Wizz Air airports are missing for now: {Message}", e.Message);
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2);
+            }
+            return (IReadOnlyDictionary<string, Airport>)all;
+        }))!;
+
+    /// <summary>
+    /// A quick first answer from Wizz Air for all places at once. Exact dates are covered completely. For longer periods it holds
+    /// the trips that happen to fit, and <c>Places</c> lists what is worth asking about one by one, cheapest first.
+    /// </summary>
+    public async Task<WizzStart> WizzStartAsync(string from, FareQuery q, string? lang, CancellationToken ct)
+    {
+        const int few = 14;
+        var routes = await wizz.RoutesAsync(from, ct);
+        if (routes.Count == 0) return new([], [], true);
+        var days = new List<(DateOnly Out, DateOnly? Back)>();
+        for (var d = q.Start; d <= q.End && days.Count <= few; d = d.AddDays(1))
+        {
+            if (!OnDay(q.OutDays, d)) continue;
+            if (!q.Return) days.Add((d, null));
+            else for (var n = q.NightsMin; n <= q.NightsMax; n++) if (d.AddDays(n) <= q.BackBy && OnDay(q.BackDays, d.AddDays(n))) days.Add((d, d.AddDays(n)));
+        }
+        var complete = days.Count <= few && days.Count < routes.Count;
+        string[] stays = !q.Return ? ["anytime"] : [.. new[] { "anytime", q.NightsMin <= 3 ? "1-3 days" : "", q.NightsMax >= 4 ? "4-8 days" : "" }.Where(x => x != "")];
+        var trips = (await Task.WhenAll(complete
+            ? days.Select(d => wizz.TripsAsync(from, q.Return, "anytime", d.Out, d.Back, ct))
+            : stays.Select(x => wizz.TripsAsync(from, q.Return, x, null, null, ct)))).SelectMany(t => t).ToList();
+
+        var airports = await AirportsAsync(lang, ct);
+        var found = new Dictionary<string, Fare>();
+        foreach (var t in trips)
+        {
+            if (!airports.TryGetValue(t.To, out var there)) continue;
+            var go = await PriceAsync(t.Out, airports[from], there);
+            var back = t.Back == null ? null : await PriceAsync(t.Back, there, airports[from]);
+            var fare = MakeFare(go, back, airports[from], there, airports[from], q.Currency);
+            var fits = Day(go.Date) >= q.Start && Day(go.Date) <= q.End && OnDay(q.OutDays, Day(go.Date)) && q.Out.Fits(go.Departs, go.Arrives)
+                && (back == null || (fare.Nights >= q.NightsMin && fare.Nights <= q.NightsMax && Day(back.Date) <= q.BackBy && OnDay(q.BackDays, Day(back.Date))
+                    && q.Back.Fits(back.Departs, back.Arrives) && string.CompareOrdinal(back.Departs, go.Arrives) > 0));
+            if (fits && (!found.TryGetValue(t.To, out var best) || fare.Price < best.Price)) found[t.To] = fare;
+        }
+        // On exact dates we only see one flight a day. When its time does not suit, another flight that day might.
+        var flown = trips.Select(t => t.To).ToHashSet();
+        return new([.. found.Values], [.. routes.Values.OrderBy(r => r.Least).Select(r => r.To).Where(to => !complete || (flown.Contains(to) && !found.ContainsKey(to)))], complete);
+
+        async Task<DayFare> PriceAsync(WizzFlight f, Airport a, Airport b) => new(f.Departs[..10], f.Departs, Lands(f.Departs, a.TimeZone, f.Minutes, b.TimeZone),
+            await wizz.ConvertAsync(f.Amount, f.Currency, q.Currency, ct), "W6", true, f.Currency == q.Currency ? null : f.Currency);
+    }
+
+    static bool OnDay(string weekdays, DateOnly d) => weekdays == "" || weekdays.Split(',').Contains(d.DayOfWeek.ToString().ToUpperInvariant());
+
+    /// <summary>The cheapest Wizz Air trip to each of the given places.</summary>
+    public async Task<List<Fare>> WizzFaresAsync(string from, string[] places, FareQuery q, string? lang, CancellationToken ct)
+    {
+        var airports = await AirportsAsync(lang, ct);
+        var only = q with { Airlines = "W6" };
+        var found = await Task.WhenAll(places.Where(airports.ContainsKey).Select(async place =>
+        {
+            if (q.Return) return (await PairAsync([(from, place)], airports[place], airports, only, ct, sameHome: true)).FirstOrDefault();
+            var best = (await OptionsAsync(from, place, false, q.Start, q.End, q.OutDays, q.Out, only, ct)).MinBy(o => o.Least)?.Fare;
+            return best == null ? null : MakeFare(best, null, airports[from], airports[place], airports[from], q.Currency);
+        }));
+        return [.. found.OfType<Fare>()];
+    }
+
+    /// <summary>The cheapest flight that fits the wanted times on each day of a month.</summary>
+    public async Task<List<DayFare>> CalendarAsync(string from, string to, bool back, DateOnly month, string currency, LegTimes times, string airlines, CancellationToken ct)
+    {
+        var airports = await AirportsAsync("en", ct);
+        var parts = new List<Task<List<DayFare>>>();
+        if (Flies("FR", airlines, airports, from, to)) parts.Add(ryanair.CalendarAsync(from, to, month, currency, times, ct));
+        if (Flies("W6", airlines, airports, from, to)) parts.Add(WizzDaysAsync(from, to, back, month, month.AddMonths(1).AddDays(-1), times, currency, false, ct));
+        return [.. (await TogetherAsync(parts)).GroupBy(d => d.Date).Select(g => g.MinBy(d => d.Price)!).OrderBy(d => d.Date)];
+    }
+
+    /// <summary>Every flight on one day with its price.</summary>
+    public async Task<List<Flight>> FlightsAsync(string from, string to, bool back, DateOnly day, string currency, string airlines, CancellationToken ct)
+    {
+        var airports = await AirportsAsync("en", ct);
+        var parts = new List<Task<List<Flight>>>();
+        if (Flies("FR", airlines, airports, from, to)) parts.Add(ryanair.FlightsAsync(from, to, day, currency, ct));
+        if (Flies("W6", airlines, airports, from, to)) parts.Add(WizzAsync());
+        return [.. (await TogetherAsync(parts)).OrderBy(f => f.Departs)];
+
+        async Task<List<Flight>> WizzAsync() => [.. (await WizzFlightsAsync(from, to, back, day, day, currency, false, ct)).SelectMany(x => x)
+            .Select(d => new Flight(d.Departs, d.Arrives, "Wizz Air", Minutes(d.Departs, airports[from].TimeZone, d.Arrives, airports[to].TimeZone), d.Price, "W6", d.Exact, d.Charged))];
+    }
+
+    static bool Flies(string airline, string wanted, IReadOnlyDictionary<string, Airport> airports, string from, string to) =>
+        wanted.Contains(airline) && airports.TryGetValue(from, out var a) && airports.TryGetValue(to, out var b) && a.Airlines.Contains(airline) && b.Airlines.Contains(airline);
+
+    /// <summary>Joins the airlines' answers. If only one of them fails, the other still counts.</summary>
+    async Task<List<T>> TogetherAsync<T>(List<Task<List<T>>> parts)
+    {
+        try { await Task.WhenAll(parts); }
+        catch (Exception e) when (parts.Any(p => p.IsCompletedSuccessfully)) { log.LogWarning("One airline is missing: {Message}", e.Message); }
+        return [.. parts.Where(p => p.IsCompletedSuccessfully).SelectMany(p => p.Result)];
+    }
+
+    /// <summary>All Wizz Air flights day by day, priced in the wanted currency.</summary>
+    async Task<List<List<DayFare>>> WizzFlightsAsync(string from, string to, bool back, DateOnly first, DateOnly last, string currency, bool knownOnly, CancellationToken ct)
+    {
+        string home = back ? to : from, place = back ? from : to;
+        var days = await wizz.DaysAsync(home, place, back, first, last, knownOnly, ct);
+        if (days.Count == 0) return [];
+        var airports = await wizz.AirportsAsync("en", ct);
+        var route = (await wizz.RoutesAsync(home, ct))[place];
+        var result = new List<List<DayFare>>();
+        foreach (var d in days)
+        {
+            var price = await wizz.ConvertAsync(d.Amount, d.Currency, currency, ct);
+            result.Add([.. d.Departs.Select(t => new DayFare(d.Date, t, Lands(t, airports[from].TimeZone, back ? route.MinutesBack : route.MinutesOut, airports[to].TimeZone),
+                price, "W6", d.Exact, d.Currency == currency ? null : d.Currency))]);
+        }
+        return result;
+    }
+
+    async Task<List<DayFare>> WizzDaysAsync(string from, string to, bool back, DateOnly first, DateOnly last, LegTimes times, string currency, bool knownOnly, CancellationToken ct) =>
+        [.. (await WizzFlightsAsync(from, to, back, first, last, currency, knownOnly, ct)).Select(day => day.FirstOrDefault(f => times.Fits(f.Departs, f.Arrives))).OfType<DayFare>()];
+
+    /// <summary>
+    /// The cheapest trip to one place that a plain return cannot give: it lands at another of the airports or uses both airlines.
+    /// Null when a plain return is at least as cheap. Asked for one place at a time, because each answer takes several requests.
+    /// </summary>
+    public async Task<Fare?> MixedAsync(string[] origins, string place, bool sameHome, FareQuery q, string? lang, CancellationToken ct)
+    {
+        if (!q.Return || origins.Contains(place)) return null;
+        q = q with { KnownOnly = true };
+        return await cache.GetOrCreateAsync($"mixed:{string.Join(',', origins)}:{place}:{sameHome}:{lang}:{q}", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
+            var airports = await AirportsAsync(lang, ct);
+            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Nobody flies there.");
+            string[] fr = [.. origins.Where(o => Flies("FR", q.Airlines, airports, o, place))], w6 = [.. origins.Where(o => Flies("W6", q.Airlines, airports, o, place))];
+
+            var plain = (await Task.WhenAll(fr.Select(o => ryanair.FaresAsync(o, q, lang, ct)))).SelectMany(f => f).Where(f => f.To == place).Select(f => f.Price)
+                .Concat((await Task.WhenAll(w6.Select(o => WizzFaresAsync(o, [place], q, lang, ct)))).SelectMany(f => f).Select(f => f.Price))
+                .DefaultIfEmpty(decimal.MaxValue).Min();
+
+            // The cheapest single flights each way, on any suitable day. Together they are the least a trip can cost,
+            // so only pairs that beat the plain return need a closer look.
+            Dictionary<string, decimal> leave = [], land = [];
+            void Note(Dictionary<string, decimal> best, string airport, decimal price) => best[airport] = Math.Min(price, best.GetValueOrDefault(airport, decimal.MaxValue));
+            var single = q with { Return = false, Back = LegTimes.Any, BackDays = "" };
+            if (fr.Length > 0)
+            {
+                var own = await ryanair.AirportsAsync(lang, ct);
+                var outbound = Task.WhenAll(fr.Select(o => ryanair.ReadFaresAsync(own[o], own, single, q.Out.Departs, Span.Any, place, ct)));
+                var homeward = ryanair.ReadFaresAsync(own[place], own, single with { End = q.BackBy, OutDays = q.BackDays }, q.Back.Departs, Span.Any, string.Join(',', fr), ct);
+                foreach (var f in (await outbound).SelectMany(f => f)) Note(leave, f.From, f.Price);
+                foreach (var f in await homeward) Note(land, f.To, f.Price);
+            }
+            foreach (var o in w6)
+            {
+                foreach (var d in await OptionsAsync(o, place, false, q.Start, q.End, q.OutDays, q.Out, q with { Airlines = "W6" }, ct)) Note(leave, o, d.Least!.Value);
+                foreach (var d in await OptionsAsync(place, o, true, q.Start, q.BackBy, q.BackDays, q.Back, q with { Airlines = "W6" }, ct)) Note(land, o, d.Least!.Value);
+            }
+            var promising = (from o in leave
+                             from h in land
+                             where o.Value + h.Value < plain && (o.Key == h.Key ? fr.Contains(o.Key) && w6.Contains(o.Key) : !sameHome)
+                             orderby o.Value + h.Value
+                             select (o.Key, h.Key)).Take(3).ToList();
+            return (await PairAsync(promising, there, airports, q, ct)).Where(f => f.Price < plain).MinBy(f => f.Price);
+        });
+    }
+
+    /// <summary>The cheapest trip to one place for every pair of the airports: leave from one, land at any.</summary>
+    public async Task<List<Fare>> CombinationsAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
+    {
+        if (!q.Return || origins.Contains(place)) return [];
+        return (await cache.GetOrCreateAsync($"pairs:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
+            var airports = await AirportsAsync(lang, ct);
+            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Nobody flies there.");
+            return await PairAsync([.. from o in origins from h in origins select (o, h)], there, airports, q, ct);
+        }))!;
+    }
+
+    /// <summary>A flight that may suit. Until <see cref="Fare"/> is known, its price is only the least it can be.</summary>
+    class Option(string date, decimal least, DayFare? fare, List<Flight> others)
+    {
+        public readonly int Number = Day(date).DayNumber;
+        public string Date => date;
+        public decimal? Least = least;          // null when nothing on this day can be booked
+        public DayFare? Fare = fare;
+        public List<Flight> Others => others;
+    }
+
+    async Task<List<Fare>> PairAsync(List<(string Leave, string Home)> pairs, Airport there, IReadOnlyDictionary<string, Airport> airports, FareQuery q, CancellationToken ct, bool sameHome = false)
+    {
+        if (sameHome) pairs = [(pairs[0].Leave, pairs[0].Leave)];
+        var outs = pairs.Select(p => p.Leave).Distinct().ToDictionary(o => o, o => OptionsAsync(o, there.Code, false, q.Start, q.End, q.OutDays, q.Out, q, ct));
+        var backs = pairs.Select(p => p.Home).Distinct().ToDictionary(h => h, h => OptionsAsync(there.Code, h, true, q.Start, q.BackBy, q.BackDays, q.Back, q, ct));
+        await Task.WhenAll([.. outs.Values, .. backs.Values]);
+
+        var trips = new List<Fare>();
+        foreach (var (leave, home) in pairs)
+        {
+            var back = (await backs[home]).ToLookup(b => b.Number);
+            while (true)
+            {
+                var best = (from o in await outs[leave]
+                            where o.Least != null
+                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
+                            from b in back[o.Number + nights]
+                            where b.Least != null && (o.Fare == null || b.Fare == null || string.CompareOrdinal(b.Fare.Departs, o.Fare.Arrives) > 0)
+                            orderby o.Least + b.Least, o.Number
+                            select (Out: o, Back: b)).FirstOrDefault();
+                if (best.Out == null) break;
+                // Look up real prices only for days that could be the cheapest. That saves most of the requests.
+                if (best.Out.Fare == null) { await SettleAsync(best.Out, leave, there.Code, q.Currency, ct); continue; }
+                if (best.Back.Fare == null) { await SettleAsync(best.Back, there.Code, home, q.Currency, ct); continue; }
+                trips.Add(MakeFare(best.Out.Fare, best.Back.Fare, airports[leave], there, airports[home], q.Currency));
+                break;
+            }
+        }
+        return trips;
+    }
+
+    static Fare MakeFare(DayFare go, DayFare? back, Airport from, Airport there, Airport home, string currency)
+    {
+        static Leg AsLeg(DayFare d, Airport a, Airport b) => new(d.Departs, d.Arrives, Minutes(d.Departs, a.TimeZone, d.Arrives, b.TimeZone), d.Price, "", d.Airline, d.Exact, d.Charged);
+        return new Fare(from.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(from, there)), go.Price + (back?.Price ?? 0), currency,
+            AsLeg(go, from, there), back == null ? null : AsLeg(back, there, home), back == null ? null : Day(back.Departs).DayNumber - Day(go.Departs).DayNumber, home.Code);
+    }
+
+    async Task<List<Option>> OptionsAsync(string from, string to, bool back, DateOnly first, DateOnly last, string weekdays, LegTimes times, FareQuery q, CancellationToken ct)
+    {
+        var airports = await AirportsAsync("en", ct);
+        bool Wanted(string date) => OnDay(weekdays, Day(date));
+        var parts = new List<Task<List<Option>>>();
+        if (Flies("FR", q.Airlines, airports, from, to)) parts.Add(RyanairAsync());
+        if (Flies("W6", q.Airlines, airports, from, to)) parts.Add(WizzAsync());
+        return await TogetherAsync(parts);
+
+        async Task<List<Option>> WizzAsync() =>
+            [.. (await WizzDaysAsync(from, to, back, first, last, times, q.Currency, q.KnownOnly, ct)).Where(d => Wanted(d.Date)).Select(d => new Option(d.Date, d.Price, d, []))];
+
+        async Task<List<Option>> RyanairAsync()
+        {
+            var months = new List<DateOnly>();
+            for (var m = new DateOnly(first.Year, first.Month, 1); m <= last; m = m.AddMonths(1)) months.Add(m);
+            var found = await Task.WhenAll(months.Select(async m =>
+            {
+                var days = (await ryanair.CalendarAsync(from, to, m, q.Currency, LegTimes.Any, ct)).Where(d => Day(d.Date) >= first && Day(d.Date) <= last && Wanted(d.Date)).ToList();
+                var timetable = days.All(d => times.Fits(d.Departs, d.Arrives)) ? [] : await ryanair.TimetableAsync(from, to, m, ct);
+                return days.Select(d => times.Fits(d.Departs, d.Arrives)
+                        ? new Option(d.Date, d.Price, d, [])
+                        : new Option(d.Date, d.Price, null, [.. timetable.Where(f => f.Departs.StartsWith(d.Date) && times.Fits(f.Departs, f.Arrives))]))
+                    .Where(o => o.Fare != null || o.Others.Count > 0);
+            }));
+            return [.. found.SelectMany(x => x)];
+        }
+    }
+
+    async Task SettleAsync(Option day, string from, string to, string currency, CancellationToken ct)
+    {
+        var priced = await Task.WhenAll(day.Others.Select(f => ryanair.PriceAsync(from, to, f, currency, ct)));
+        var best = priced.Where(f => f.Price != null).MinBy(f => f.Price);
+        day.Least = best?.Price;
+        day.Fare = best == null ? null : new DayFare(day.Date, best.Departs, best.Arrives, best.Price!.Value);
+    }
+}

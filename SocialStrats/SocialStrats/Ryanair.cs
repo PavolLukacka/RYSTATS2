@@ -1,17 +1,18 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using System.Threading.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
 
-record Airport(string Code, string Name, string Country, double Lat, double Lng, string[] Aliases, string TimeZone);
-record Leg(string Departs, string Arrives, int? Minutes, decimal Price, string Flight);
+record Airport(string Code, string Name, string Country, double Lat, double Lng, string[] Aliases, string TimeZone, string[] Airlines);
+// Exact is false when an airline gives one price for a day with several flights. Charged is the price in the airline's own currency, if that differs.
+record Leg(string Departs, string Arrives, int? Minutes, decimal Price, string Flight, string Airline = "FR", bool Exact = true, string? Charged = null);
 record Fare(string From, string To, string City, string Country, double Lat, double Lng, int Km,
     decimal Price, string Currency, Leg Out, Leg? Back, int? Nights, string Home);
-record DayFare(string Date, string Departs, string Arrives, decimal Price);
-record Flight(string Departs, string Arrives, string Number, int? Minutes, decimal? Price);
+record DayFare(string Date, string Departs, string Arrives, decimal Price, string Airline = "FR", bool Exact = true, string? Charged = null);
+record Flight(string Departs, string Arrives, string Number, int? Minutes, decimal? Price, string Airline = "FR", bool Exact = true, string? Charged = null);
+// KnownOnly: use only the Wizz Air prices we already have, because it allows few requests.
 record FareQuery(DateOnly Start, DateOnly End, DateOnly BackBy, bool Return, int NightsMin, int NightsMax,
-    string OutDays, string BackDays, string Currency, LegTimes Out, LegTimes Back);
+    string OutDays, string BackDays, string Currency, LegTimes Out, LegTimes Back, string Airlines = "FR", bool KnownOnly = false);
 
 /// <summary>A span of the day in minutes, both ends included. 0 to 1440 means any time.</summary>
 record struct Span(int From, int To)
@@ -44,35 +45,15 @@ record struct LegTimes(Span Departs, Span Arrives)
     }
 }
 
-/// <summary>Ryanair told us to stop asking for now.</summary>
-class Refused() : Exception("Ryanair refuses requests for now.");
-
 /// <summary>Reads Ryanair's public, unofficial fare endpoints. No key is needed.</summary>
 class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 {
-    public const string HttpName = "ryanair";
     const string Fares = "https://services-api.ryanair.com/farfnd/v4";
     const int MaxPages = 15;
     static readonly TimeSpan FareLife = TimeSpan.FromMinutes(15);
 
-    // Ryanair blocks whoever asks too fast. All visitors together get a short burst, then a steady pace.
-    readonly SemaphoreSlim gate = new(6);
-    readonly TokenBucketRateLimiter pace = new(new()
-    {
-        TokenLimit = 40, TokensPerPeriod = 2, ReplenishmentPeriod = TimeSpan.FromMilliseconds(250), QueueLimit = 400,
-    });
-    // Background work gets half of that pace, so someone who clicks never waits behind it.
-    readonly TokenBucketRateLimiter slowPace = new(new()
-    {
-        TokenLimit = 10, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromMilliseconds(250), QueueLimit = 400,
-    });
-    static readonly AsyncLocal<bool> Quiet = new();
-    /// <summary>Marks everything the current request asks for as background work.</summary>
-    public static void WorkQuietly() => Quiet.Value = true;
-
-    // After a refusal nothing is sent for a while. Asking again at once would only make the block longer.
-    static readonly TimeSpan Rest = TimeSpan.FromMinutes(5);
-    DateTime restUntil = DateTime.MinValue;
+    readonly Courier courier = new(http, "Ryanair", burst: 40, perSecond: 8, rest: TimeSpan.FromMinutes(5), busyMeansStop: false);
+    Task<JsonDocument> GetAsync(string url, CancellationToken ct) => courier.AskAsync(url, ct);
 
     public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct)
     {
@@ -90,7 +71,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
                 result[code] = new Airport(code, Text(a, "name"), Text(a, "countryCode").ToUpperInvariant(),
                     c.GetProperty("latitude").GetDouble(), c.GetProperty("longitude").GetDouble(),
                     a.TryGetProperty("aliases", out var al) ? [.. al.EnumerateArray().Select(x => x.GetString() ?? "")] : [],
-                    Text(a, "timeZone"));
+                    Text(a, "timeZone"), ["FR"]);
             }
             return (IReadOnlyDictionary<string, Airport>)result;
         }))!;
@@ -100,7 +81,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     public async Task<List<Fare>> FaresAsync(string origin, FareQuery q, string? lang, CancellationToken ct)
     {
         var airports = await AirportsAsync(lang, ct);
-        if (!airports.TryGetValue(origin, out var home)) throw new BadInput($"Ryanair does not fly from {origin}.");
+        if (!airports.TryGetValue(origin, out var home)) return [];
 
         return (await cache.GetOrCreateAsync($"fares:{origin}:{lang}:{q}", async entry =>
         {
@@ -138,126 +119,10 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
         }))!;
     }
 
-    /// <summary>
-    /// The cheapest trip to one place that leaves from one of the airports and lands at another one, or null when an
-    /// ordinary return is at least as cheap. Ryanair cannot search these, so the trip is put together from single flights.
-    /// It is asked for one place at a time, because each answer takes about ten requests.
-    /// </summary>
-    public async Task<Fare?> MixedAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
-    {
-        if (!q.Return || origins.Length < 2 || origins.Contains(place)) return null;
-        return await cache.GetOrCreateAsync($"mixed:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
-        {
-            entry.AbsoluteExpirationRelativeToNow = FareLife;
-            var airports = await AirportsAsync(lang, ct);
-            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Ryanair does not fly there.");
-            var ordinary = (await Task.WhenAll(origins.Select(o => FaresAsync(o, q, lang, ct)))).SelectMany(f => f)
-                .Where(f => f.To == place).Select(f => f.Price).DefaultIfEmpty(decimal.MaxValue).Min();
-
-            // The cheapest single flights each way, on any suitable day. Together they are the least a mixed trip can cost,
-            // so only pairs that beat the ordinary return need a closer look.
-            var single = q with { Return = false, Back = LegTimes.Any, BackDays = "" };
-            var homeQuery = single with { End = q.BackBy, OutDays = q.BackDays };
-            var outbound = await Task.WhenAll(origins.Select(o => ReadFaresAsync(airports[o], airports, single, q.Out.Departs, Span.Any, place, ct)));
-            var homeward = await ReadFaresAsync(there, airports, homeQuery, q.Back.Departs, Span.Any, string.Join(',', origins), ct);
-            var promising = (from o in outbound.SelectMany(f => f)
-                             from h in homeward
-                             where h.To != o.From && o.Price + h.Price < ordinary
-                             orderby o.Price + h.Price
-                             select (Leave: o.From, Home: h.To)).Take(3);
-
-            var trips = await PairAsync(promising.ToList(), there, airports, q, ct);
-            return trips.Where(f => f.Price < ordinary).MinBy(f => f.Price);
-        });
-    }
-
-    /// <summary>The cheapest trip to one place for every pair of the airports: leave from one, land at any.</summary>
-    public async Task<List<Fare>> CombinationsAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
-    {
-        if (!q.Return || origins.Contains(place)) return [];
-        return (await cache.GetOrCreateAsync($"pairs:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
-        {
-            entry.AbsoluteExpirationRelativeToNow = FareLife;
-            var airports = await AirportsAsync(lang, ct);
-            if (!airports.TryGetValue(place, out var there)) throw new BadInput("Ryanair does not fly there.");
-            return await PairAsync([.. from o in origins from h in origins select (o, h)], there, airports, q, ct);
-        }))!;
-    }
-
-    /// <summary>A day on which a flight may suit. Until <see cref="Fare"/> is known, its price is only the least it can be.</summary>
-    class DayOption(string date, decimal least, DayFare? fare, List<Flight> others)
-    {
-        public readonly int Number = Day(date).DayNumber;
-        public string Date => date;
-        public decimal? Least = least;          // null when nothing on this day can be booked
-        public DayFare? Fare = fare;
-        public List<Flight> Others => others;
-    }
-
-    async Task<List<Fare>> PairAsync(List<(string Leave, string Home)> pairs, Airport there, IReadOnlyDictionary<string, Airport> airports, FareQuery q, CancellationToken ct)
-    {
-        var outs = pairs.Select(p => p.Leave).Distinct().ToDictionary(o => o, o => OptionsAsync(o, there.Code, q.Start, q.End, q.OutDays, q.Out, q.Currency, ct));
-        var backs = pairs.Select(p => p.Home).Distinct().ToDictionary(h => h, h => OptionsAsync(there.Code, h, q.Start, q.BackBy, q.BackDays, q.Back, q.Currency, ct));
-        await Task.WhenAll([.. outs.Values, .. backs.Values]);
-
-        var trips = new List<Fare>();
-        foreach (var (leave, home) in pairs)
-        {
-            var back = (await backs[home]).ToLookup(b => b.Number);
-            while (true)
-            {
-                var best = (from o in await outs[leave]
-                            where o.Least != null
-                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
-                            from b in back[o.Number + nights]
-                            where b.Least != null && (o.Fare == null || b.Fare == null || string.CompareOrdinal(b.Fare.Departs, o.Fare.Arrives) > 0)
-                            orderby o.Least + b.Least, o.Number
-                            select (Out: o, Back: b)).FirstOrDefault();
-                if (best.Out == null) break;
-                // Look up real prices only for days that could be the cheapest. That saves most of the requests.
-                if (best.Out.Fare == null) { await SettleAsync(best.Out, leave, there.Code, q.Currency, ct); continue; }
-                if (best.Back.Fare == null) { await SettleAsync(best.Back, there.Code, home, q.Currency, ct); continue; }
-                Airport from = airports[leave], to = airports[home];
-                trips.Add(new Fare(from.Code, there.Code, there.Name, there.Country, there.Lat, there.Lng, (int)Math.Round(Km(from, there)),
-                    best.Out.Fare.Price + best.Back.Fare.Price, q.Currency, AsLeg(best.Out.Fare, from, there), AsLeg(best.Back.Fare, there, to),
-                    best.Back.Number - best.Out.Number, to.Code));
-                break;
-            }
-        }
-        return trips;
-
-        static Leg AsLeg(DayFare d, Airport from, Airport to) => new(d.Departs, d.Arrives, Minutes(d.Departs, from.TimeZone, d.Arrives, to.TimeZone), d.Price, "");
-    }
-
-    async Task<List<DayOption>> OptionsAsync(string from, string to, DateOnly first, DateOnly last, string weekdays, LegTimes times, string currency, CancellationToken ct)
-    {
-        var months = new List<DateOnly>();
-        for (var m = new DateOnly(first.Year, first.Month, 1); m <= last; m = m.AddMonths(1)) months.Add(m);
-        var found = await Task.WhenAll(months.Select(async m =>
-        {
-            var days = (await CalendarAsync(from, to, m, currency, LegTimes.Any, ct)).Where(d => Day(d.Date) >= first && Day(d.Date) <= last
-                && (weekdays == "" || weekdays.Split(',').Contains(Day(d.Date).DayOfWeek.ToString().ToUpperInvariant()))).ToList();
-            var timetable = days.All(d => times.Fits(d.Departs, d.Arrives)) ? [] : await TimetableAsync(from, to, m, ct);
-            return days.Select(d => times.Fits(d.Departs, d.Arrives)
-                    ? new DayOption(d.Date, d.Price, d, [])
-                    : new DayOption(d.Date, d.Price, null, [.. timetable.Where(f => f.Departs.StartsWith(d.Date) && times.Fits(f.Departs, f.Arrives))]))
-                .Where(o => o.Fare != null || o.Others.Count > 0);
-        }));
-        return [.. found.SelectMany(x => x)];
-    }
-
-    async Task SettleAsync(DayOption day, string from, string to, string currency, CancellationToken ct)
-    {
-        var priced = await Task.WhenAll(day.Others.Select(f => PriceAsync(from, to, f, currency, ct)));
-        var best = priced.Where(f => f.Price != null).MinBy(f => f.Price);
-        day.Least = best?.Price;
-        day.Fare = best == null ? null : new DayFare(day.Date, best.Departs, best.Arrives, best.Price!.Value);
-    }
-
     static IEnumerable<Span> Tighten(IEnumerable<Span> spans, int by) =>
         spans.Select(s => new Span(s.From + by, s.To - by)).Where(s => s.From <= s.To && s.From < 1440);
 
-    async Task<List<Fare>> ReadFaresAsync(Airport home, IReadOnlyDictionary<string, Airport> airports, FareQuery q,
+    public async Task<List<Fare>> ReadFaresAsync(Airport home, IReadOnlyDictionary<string, Airport> airports, FareQuery q,
         Span takeOff, Span backTakeOff, string onlyTo, CancellationToken ct)
     {
         var url = $"{Fares}/{(q.Return ? "roundTripFares" : "oneWayFares")}?departureAirportIataCode={home.Code}" +
@@ -322,14 +187,14 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
         }))!;
 
     /// <summary>Every flight on one day with its price. The price is null when it cannot be booked.</summary>
-    public async Task<Flight[]> FlightsAsync(string from, string to, DateOnly day, string currency, CancellationToken ct)
+    public async Task<List<Flight>> FlightsAsync(string from, string to, DateOnly day, string currency, CancellationToken ct)
     {
         var timetable = await TimetableAsync(from, to, new DateOnly(day.Year, day.Month, 1), ct);
-        return await Task.WhenAll(timetable.Where(f => f.Departs.StartsWith($"{day:yyyy-MM-dd}"))
-            .OrderBy(f => f.Departs).Select(f => PriceAsync(from, to, f, currency, ct)));
+        return [.. await Task.WhenAll(timetable.Where(f => f.Departs.StartsWith($"{day:yyyy-MM-dd}"))
+            .OrderBy(f => f.Departs).Select(f => PriceAsync(from, to, f, currency, ct)))];
     }
 
-    async Task<Flight> PriceAsync(string from, string to, Flight f, string currency, CancellationToken ct) =>
+    public async Task<Flight> PriceAsync(string from, string to, Flight f, string currency, CancellationToken ct) =>
         (await cache.GetOrCreateAsync($"flight:{from}:{to}:{f.Departs}:{currency}", async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = FareLife;
@@ -346,7 +211,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
         }))!;
 
     /// <summary>The published timetable for a month. It has times but no prices.</summary>
-    async Task<List<Flight>> TimetableAsync(string from, string to, DateOnly month, CancellationToken ct)
+    public async Task<List<Flight>> TimetableAsync(string from, string to, DateOnly month, CancellationToken ct)
     {
         var airports = await AirportsAsync("en", ct);
         if (!airports.TryGetValue(from, out var a) || !airports.TryGetValue(to, out var b)) throw new BadInput("Ryanair does not fly there.");
@@ -398,16 +263,25 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     }
 
     // Times are local to each airport, so the real flight time needs both time zones.
-    static int? Minutes(string departs, string fromZone, string arrives, string toZone)
+    public static int? Minutes(string departs, string fromZone, string arrives, string toZone)
     {
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(fromZone, out var a) || !TimeZoneInfo.TryFindSystemTimeZoneById(toZone, out var b)) return null;
         DateTime d = DateTime.Parse(departs, CultureInfo.InvariantCulture), r = DateTime.Parse(arrives, CultureInfo.InvariantCulture);
         return (int)((r - b.GetUtcOffset(r)) - (d - a.GetUtcOffset(d))).TotalMinutes;
     }
 
-    static DateOnly Day(string iso) => DateOnly.ParseExact(iso[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+    /// <summary>The local landing time of a flight that takes the given minutes.</summary>
+    public static string Lands(string departs, string fromZone, int minutes, string toZone)
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(fromZone, out var a) || !TimeZoneInfo.TryFindSystemTimeZoneById(toZone, out var b)) return departs;
+        var d = DateTime.Parse(departs, CultureInfo.InvariantCulture);
+        var utc = d - a.GetUtcOffset(d) + TimeSpan.FromMinutes(minutes);
+        return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), b).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+    }
 
-    static double Km(Airport a, Airport b)
+    public static DateOnly Day(string iso) => DateOnly.ParseExact(iso[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    public static double Km(Airport a, Airport b)
     {
         static double Rad(double deg) => deg * Math.PI / 180;
         var h = Math.Pow(Math.Sin(Rad(b.Lat - a.Lat) / 2), 2)
@@ -417,38 +291,4 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 
     static string Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-
-    async Task<JsonDocument> GetAsync(string url, CancellationToken ct)
-    {
-        if (DateTime.UtcNow < restUntil) throw new Refused();
-        if (Quiet.Value) (await slowPace.AcquireAsync(1, ct)).Dispose();
-        using var lease = await pace.AcquireAsync(1, ct);
-        if (!lease.IsAcquired) throw new HttpRequestException("Too many requests are waiting.");
-        await gate.WaitAsync(ct);
-        try
-        {
-            if (DateTime.UtcNow < restUntil) throw new Refused();
-            using var client = http.CreateClient(HttpName);
-            for (var attempt = 1; ; attempt++)
-            {
-                using var response = await client.GetAsync(url, ct);
-                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                {
-                    restUntil = DateTime.UtcNow + Rest;
-                    throw new Refused();
-                }
-                if (attempt < 3 && (int)response.StatusCode >= 500)
-                {
-                    await Task.Delay(400 * attempt + Random.Shared.Next(200), ct);
-                    continue;
-                }
-                response.EnsureSuccessStatusCode();
-                return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            }
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
 }
