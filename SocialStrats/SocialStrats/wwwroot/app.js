@@ -127,6 +127,11 @@ const cityOf = code => airports.get(code)?.name ?? code;
 /* ---------- Server ---------- */
 // On the public site a separate small server gives the prices. It sleeps when nobody uses it and needs about a minute to wake.
 const SERVER = /(^|\.)(socialstrats\.com|onrender\.com)$/.test(location.hostname) ? 'https://socialstrats-api.onrender.com/' : '';
+/** The public client ID from console.cloud.google.com. Empty means no signing in, and then nothing is locked. */
+const GOOGLE_ID = '';
+let session = store.get('ss7-session', null);        // { token, until }: our server's pass after signing in with Google
+/** A guest can search. Calendars, other flights, times and the full Wizz Air check need signing in; the server insists on it too. */
+const guest = () => !!GOOGLE_ID && !!SERVER && !(session?.until > Date.now());
 let asleep = false;
 const awake = !SERVER ? null : (async () => {
   const slow = setTimeout(() => { asleep = true; if (status === 'loading') render(); }, 2500);
@@ -140,7 +145,9 @@ const awake = !SERVER ? null : (async () => {
 async function api(path, query, signal) {
   await awake;
   signal?.throwIfAborted();
-  const r = await fetch(`${SERVER}api/${path}?${new URLSearchParams(query)}`, { signal });
+  const sent = guest() || !SERVER ? null : session?.token;
+  const r = await fetch(`${SERVER}api/${path}?${new URLSearchParams(query)}`, { signal, ...(sent ? { headers: { Authorization: `Bearer ${sent}` } } : {}) });
+  if (r.status === 401 && sent && sent === session?.token) dropSession();
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
 }
@@ -200,6 +207,7 @@ async function search() {
   const mine = (searching = new AbortController());
   store.set('ss3-search', state);
   history.replaceState(null, '', toLink());
+  if (guest()) TIMES.forEach(k => (state[k] = null));
   summaries();
   closeDetail(false);
   max = null; places = []; showSaved = false; tips = null; progress = null; pairing = null;
@@ -287,23 +295,56 @@ async function search() {
       show(); refit();
       await sweep(next.splice(0, step));
       if (mine.signal.aborted) return;
-      job.rest = next.length ? { n: () => next.reduce((n, x) => n + x[1].length, 0), go: async () => {
-        const rest = job.rest; job.rest = null;
-        await sweep(next.splice(0, step));
-        if (mine.signal.aborted) return;
-        job.rest = next.length ? rest : null;
-        show(); memory.set(key, places.flatMap(p => p.fares));
-      } } : null;
+      if (next.length) scanRest(next, step, sweep, () => { show(); memory.set(key, places.flatMap(p => p.fares)); }, mine.signal);
       left--; show(); refit();
     })()] : []),
   ];
   left = airlineJobs.length;
   await Promise.all(airlineJobs);
   if (mine.signal.aborted) return;
-  if (!job.missing.length) { memory.set(key, places.flatMap(p => p.fares)); if (!job.rest) progress = null; }
+  if (!job.missing.length) { memory.set(key, places.flatMap(p => p.fares)); if (job.done >= job.all) progress = null; }
   if (!airlineJobs.length) { status = 'ready'; render(true); }
   renderProgress();
-  if (fresh.size > 1) pairUp(mine.signal, key);
+  if (fresh.size > 1 && !guest()) pairUp(mine.signal, key);
+}
+/* The rest of Wizz Air. It takes a few minutes, because Wizz Air allows few requests. */
+const pause = (seconds, signal) => new Promise(done => { const timer = setTimeout(done, seconds * 1000); signal.addEventListener('abort', () => { clearTimeout(timer); done(); }); });
+/** Time spent here and the days of the visits, kept only in this browser. */
+const visits = { days: [], seconds: 0, ...store.get('ss7-visits', {}) };
+if (!visits.days.includes(today)) visits.days = [...visits.days, today].slice(-5);
+store.set('ss7-visits', visits);
+setInterval(() => { if (!document.hidden) { visits.seconds += 15; store.set('ss7-visits', visits); } }, 15000);
+const regular = () => visits.days.length > 1 || visits.seconds >= 300;
+/** Someone who knows the app gets every place without being asked. Others are asked once a day, after a while. */
+async function scanRest(next, step, sweep, done, signal) {
+  await pause(20, signal);
+  if (signal.aborted) return;
+  const left = next.reduce((n, x) => n + x[1].length, 0), wish = store.get('ss7-scan', null);
+  if (wish !== 'yes' && !regular()) {
+    if (wish === today) return;                        // said no today
+    const yes = await offer(t('scanAsk', { n: left }), t('scanYes'), t('scanNo'), signal);
+    if (signal.aborted) return;
+    store.set('ss7-scan', yes ? 'yes' : today);
+    if (!yes) return;
+  }
+  while (next.length && !signal.aborted) {
+    if (document.hidden) { await pause(5, signal); continue; }
+    await sweep(next.splice(0, step));
+    if (signal.aborted) return;
+    done();
+    if (next.length) await pause(45, signal);
+  }
+}
+/** A small notification with a yes and a no. It waits for the cookie choice, and leaves when a new search starts. */
+async function offer(text, yes, no, signal) {
+  while (!$('cookies').hidden && !signal.aborted) await pause(2, signal);
+  if (signal.aborted) return false;
+  return new Promise(done => {
+    const box = $('offer'), end = answer => { box.hidden = true; done(answer); };
+    box.replaceChildren(el('p', {}, text), el('div', {}, el('button', { type: 'button', onclick: () => end(false) }, no), el('button', { type: 'button', className: 'yes', onclick: () => end(true) }, yes)));
+    box.hidden = false;
+    signal.addEventListener('abort', () => end(false));
+  });
 }
 /** Redraws the list without moving what someone is reading or has focused. */
 function steady(draw) {
@@ -328,15 +369,13 @@ const names = codes => codes.map(cityOf).join(', ');
 const flying = () => { const box = el('div', { className: 'flying', 'aria-hidden': 'true' }); box.innerHTML = '<svg viewBox="0 0 24 24"><path d="M21 12c0-.8-.7-1.500-1.500-1.500H15L9.500 2h-2l2.700 8.500H5.500L3.800 8H2.200l1.100 4-1.100 4h1.600l1.700-2.500h4.700L7.500 22h2l5.500-8.500h4.500c.8 0 1.500-.7 1.500-1.500z"/></svg>'; return box; };
 /** A slim line above the list while some prices are still on their way, or did not arrive. */
 function renderProgress() {
-  const box = $('progress'), p = progress ?? { waiting: [], missing: [] }, show = !showSaved && status === 'ready' && (p.waiting.length || p.done < p.all || p.missing.length || p.rest || pairing);
+  const box = $('progress'), p = progress ?? { waiting: [], missing: [] }, show = !showSaved && status === 'ready' && (p.waiting.length || p.done < p.all || p.missing.length || pairing);
   box.hidden = !show;
   if (!show) return;
   if (p.waiting.length || p.done < p.all || pairing) {
     const text = !p.waiting.length && p.done < p.all ? t('wizzing', { n: p.done, all: p.all }) : !p.waiting.length ? t('pairing', { n: pairing.done, all: pairing.all }) : p.since ? t('updating', { x: hour(p.since) }) : t('still', { x: names(p.waiting) });
     if (!box.querySelector('.flying')) box.replaceChildren(el('div', {}, flying(), el('p')));
     box.querySelector('p').textContent = text;
-  } else if (p.rest && !p.missing.length) {
-    box.replaceChildren(el('div', {}, el('p', {}, t('restWizz', { n: p.rest.n() })), el('button', { type: 'button', className: 'link', onclick: p.rest.go }, t('checkRest'))));
   } else {
     box.replaceChildren(el('div', {}, el('p', {}, p.since ? t('oldPrices', { x: hour(p.since) }) : t('missing', { x: p.missing.join(', ') })), el('button', { type: 'button', className: 'link', onclick: search }, t('retry'))));
   }
@@ -346,8 +385,8 @@ let postcard = 0;
 function waitingCard() {
   const month = addDays(range().start, 12).slice(0, 7), m = Number(month.slice(5)) - 1;
   const warm = Object.keys(facts).filter(c => facts[c].photo && airports.has(c)).sort((a, b) => facts[b].high[m] - facts[a].high[m]).slice(0, 12);
-  const card = el('li', { className: 'waiting' }, flying(), el('strong', {}, t(asleep ? 'waking' : 'askingFrom')),
-    el('ul', {}, ...state.from.map(c => { const done = progress?.found.find(x => x[0] === c); return el('li', { className: done ? 'done' : '' }, done ? t('foundIn', { x: cityOf(c), n: done[1] }) : cityOf(c)); })));
+  const card = el('li', { className: 'waiting' }, flying(), el('strong', {}, t(locating ? 'locating' : asleep ? 'waking' : 'askingFrom')),
+    el('ul', {}, ...(locating ? [] : state.from).map(c => { const done = progress?.found.find(x => x[0] === c); return el('li', { className: done ? 'done' : '' }, done ? t('foundIn', { x: cityOf(c), n: done[1] }) : cityOf(c)); })));
   if (warm.length) {
     const code = warm[postcard % warm.length];
     card.append(el('figure', {}, photo(code), el('figcaption', {}, el('span', {}, t('warmIn', { m: monthName(month) })), el('b', {}, `${cityOf(code)}, ${t('high', { t: facts[code].high[m] })}`))));
@@ -498,6 +537,7 @@ function sunNote(keys) {
   return el('p', { className: 'sun' }, `${t('daylight', { x: date(seen[0].on) })}: ${seen.map(x => `${cityOf(x.code)} ${hours(x)}`).join(', ')}`);
 }
 function timePop() {
+  if (guest()) return $('timePop').replaceChildren(el('div', { className: 'login' }, ...loginCard('fullTimes', () => timePop()).children));
   const strip = key => {
     const label = t(key.endsWith('Off') ? 'takeOff' : 'landing'), value = el('b');
     const sky = skyOf(key), row = el('div', { className: 'skyRow' }, el('div', {}, el('span', {}, label), value),
@@ -668,6 +708,11 @@ function tipCard(f, cheap) {
 function note(title, hint, button, action) {
   return el('li', { className: 'note' }, el('strong', {}, t(title)), el('p', {}, t(hint)), button ? el('button', { type: 'button', className: 'button', onclick: action }, t(button)) : null);
 }
+/** An invitation to sign in. What someone wanted goes on afterwards. */
+function loginCard(text, then) {
+  return el('li', { className: 'login' }, el('strong', {}, t('fullTitle')), el('p', {}, t(text)), el('button', { type: 'button', className: 'button', onclick: () => askLogin(then) }, t('signInFree')));
+}
+const withLogin = rows => { if (guest() && rows.length > 4) rows.splice(4, 0, loginCard('fullHint', search)); return rows; };
 function render(newResults = false) {
   $('savedButton').textContent = saved.length ? `${t('saved')} (${saved.length})` : t('saved');
   $('savedButton').setAttribute('aria-pressed', String(showSaved));
@@ -693,11 +738,13 @@ function render(newResults = false) {
   $('themes').children[at]?.focus({ preventScroll: true });
   const list = $('list');
   if (showSaved) {
-    list.replaceChildren(...(saved.length ? saved.map(f => row(f, priceChange(f))) : [note('noSaved', 'noSavedHint')]));
+    list.replaceChildren(...(saved.length ? [...(guest() ? [loginCard('fullSaved', checkSaved)] : []), ...saved.map(f => row(f, guest() ? null : priceChange(f)))] : [note('noSaved', 'noSavedHint')]));
   } else if (status === 'loading') {
     list.replaceChildren(waitingCard(), ...Array.from({ length: 3 }, () => el('li', { className: 'skeleton' })));
   } else if (status === 'empty') {
     list.replaceChildren(note('noFrom', 'noFromHint'));
+  } else if (status === 'busy' && guest()) {
+    list.replaceChildren(loginCard('guestLimit', search));
   } else if (status !== 'ready') {
     list.replaceChildren(note('failed', status === 'failed' ? 'failedHint' : status, 'retry', start));
   } else if (!places.length) {
@@ -707,7 +754,7 @@ function render(newResults = false) {
       ...(visible().length > 3 ? [el('li', { className: 'note' }, el('button', { type: 'button', className: 'button quiet', onclick: () => { tips++; render(); scroller().scrollTop = listTop(); } }, t('more')))] : []));
   } else {
     const shown = visible(), marked = labelsFor(shown.map(p => p.fares[0]));
-    list.replaceChildren(...(shown.length ? shown.map(p => row(p.fares[0], null, marked.get(p.key))) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; theme = ''; tips = null; summaries(); render(); })]));
+    list.replaceChildren(...(shown.length ? withLogin(shown.map(p => row(p.fares[0], null, marked.get(p.key)))) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; theme = ''; tips = null; summaries(); render(); })]));
   }
   drawMap();
 }
@@ -742,6 +789,7 @@ function priceChange(f) {
 async function checkSaved() {
   checks = new Map();
   render();
+  if (guest()) return;
   const flightPrice = async (from, to, leg, currency, back) => {
     if (leg.departs.slice(0, 10) < today) return null;
     return (await flightsOn(from, to, leg.departs.slice(0, 10), currency, back)).find(x => by(x) === by(leg) && x.departs.slice(0, 16) === leg.departs.slice(0, 16))?.price ?? null;
@@ -786,7 +834,7 @@ function layout() {
 let listScroll = 0, listView = null;
 function openDetail(f) {
   if (!open) { listScroll = scroller().scrollTop; listView = map && [map.getCenter(), map.getZoom()]; pushLayer(); }
-  const place = showSaved ? null : places.find(p => p.key === f.to), pairs = place && f.back && anyHome();
+  const place = showSaved ? null : places.find(p => p.key === f.to), pairs = place && f.back && anyHome() && !guest();
   const other = (place?.fares ?? []).filter(x => !!x.back === !!f.back && x.currency === f.currency);
   open = { trip: f, side: 'out', place, pairs, options: other.some(x => x.from === f.from) ? other : [f], outMonth: f.out.departs.slice(0, 7), backMonth: f.back?.departs.slice(0, 7), days: {}, flights: {} };
   $('listView').hidden = true; $('detail').hidden = false;
@@ -847,6 +895,7 @@ function closeDetail(redraw = true) {
 }
 const ends = (trip, side) => (side === 'out' ? [trip.from, trip.to] : [trip.to, trip.home ?? trip.from]);
 async function loadMonths() {
+  if (guest()) return;
   const mine = open;
   const monthOf = side => (side === 'out' ? mine.outMonth : mine.backMonth);
   await Promise.all(['out', 'back'].flatMap(side => {
@@ -955,7 +1004,7 @@ function renderDetail() {
     open.pairs ? pairTable() : open.options.length > 1 ? el('div', { className: 'origins' }, t('alsoFrom'), ...open.options.map(o =>
       el('button', { type: 'button', 'aria-pressed': String(o.from === f.from && airlineNames(o) === airlineNames(f)), onclick: () => openDetail(o) }, badges(o), `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
     el('div', { className: 'tabs', role: 'group' }, tab('out'), isReturn ? tab('back') : null),
-    ...monthGrid(side), ...flightList(side),
+    ...(guest() ? [el('div', { className: 'login' }, ...loginCard('fullTrip', () => { if (open) { renderDetail(); loadMonths(); } }).children)] : [...monthGrid(side), ...flightList(side)]),
     complete ? el('p', { className: 'terms' }, terms) : null,
     about?.photo ? el('p', { className: 'credit' }, el('a', { href: about.source, target: '_blank', rel: 'noopener' }, t('photoBy', { x: about.by }))) : null,
     el('div', { className: 'sum' + (split(f) ? ' both' : '') },
@@ -969,16 +1018,25 @@ let map, marks, lines, base;
 /** The map comes after the list, so its big library never holds up the prices. */
 async function loadMap() {
   const cdn = 'https://cdn.jsdelivr.net/npm/';
-  const css = href => new Promise(done => document.head.prepend(el('link', { rel: 'stylesheet', href, onload: done, onerror: done })));
-  const js = src => new Promise((done, fail) => document.head.append(el('script', { src, onload: done, onerror: fail })));
+  // The browser refuses these files if a single letter in them has changed.
+  const sums = {
+    'leaflet@1.9.4/dist/leaflet.css': 'sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H',
+    'leaflet@1.9.4/dist/leaflet.js': 'cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH',
+    'maplibre-gl@4.7.1/dist/maplibre-gl.js': 'SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj',
+    'maplibre-gl@4.7.1/dist/maplibre-gl.css': 'MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V',
+    '@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js': '4CB9Vtol9LN6lGgBCvmPLbUEZwilrqIvPieSRurgAXAB7FVJaLS9n8WyAIA5wjQ+',
+  };
+  const sealed = file => ({ crossOrigin: 'anonymous', integrity: 'sha384-' + sums[file] });
+  const css = file => new Promise(done => document.head.prepend(el('link', { rel: 'stylesheet', ...sealed(file), href: cdn + file, onload: done, onerror: done })));
+  const js = file => new Promise((done, fail) => document.head.append(el('script', { ...sealed(file), src: cdn + file, onload: done, onerror: fail })));
   try {
-    const drawn = js(cdn + 'maplibre-gl@4.7.1/dist/maplibre-gl.js');
+    const drawn = js('maplibre-gl@4.7.1/dist/maplibre-gl.js');
     drawn.catch(() => {});
-    await Promise.all([css(cdn + 'leaflet@1.9.4/dist/leaflet.css'), js(cdn + 'leaflet@1.9.4/dist/leaflet.js')]);
+    await Promise.all([css('leaflet@1.9.4/dist/leaflet.css'), js('leaflet@1.9.4/dist/leaflet.js')]);
     startMap(); mapLanguage(); drawMap();
     if (open) frameTrip(); else if (places.length) fit(true);
-    await Promise.all([drawn, css(cdn + 'maplibre-gl@4.7.1/dist/maplibre-gl.css')]);
-    await js(cdn + '@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js');
+    await Promise.all([drawn, css('maplibre-gl@4.7.1/dist/maplibre-gl.css')]);
+    await js('@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js');
     base = L.maplibreGL({ style: mapStyle(lang) }).addTo(map);
   } catch { $('key').textContent = t('noMap'); }       // no network or no WebGL: the list still works
 }
@@ -1187,7 +1245,7 @@ const fit = (still = false) => { frame([...state.from.map(c => airports.get(c)).
 let toastTimer;
 function toast(text) { $('toast').textContent = text; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500); }
 function downloadCsv() {
-  const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const cell = v => `"${String(v ?? '').replace(/^[=+@\t\r-]/, "'$&").replace(/"/g, '""')}"`;   // a leading = would run as a formula in Excel
   const trips = showSaved ? saved : visible().map(p => p.fares[0]);
   const rows = [['from', 'to', 'city', 'country', 'departs', 'returns', 'nights', 'price', 'currency', 'km', 'returns_to', 'airline', 'booking'],
     ...trips.map(f => [f.from, f.to, cityOf(f.to), country(f.country), f.out.departs, f.back?.departs, f.nights, f.price.toFixed(2), f.currency, f.km, f.back ? f.home ?? f.from : '', airlineNames(f), bookingLink(f, split(f) ? 'out' : undefined)])];
@@ -1235,6 +1293,29 @@ function useAirports(list) {
     return [a.code, { ...a, name: (lang === 'sk' && slovak) || a.name, aliases: [...a.aliases, a.name, ...(slovak ? [slovak] : [])] }];
   }));
 }
+/* ---------- The nearest airport ---------- */
+let locating = false;
+/** Asked once, on a first visit. A shared link or airports someone chose before are left alone. */
+const mayLocate = () => !store.get('ss7-located', false) && !!navigator.geolocation && state.from.join() === 'BTS'
+  && (!params.has('from') || performance.getEntriesByType('navigation')[0]?.type === 'reload');
+/** Starts from the nearest airport. Without an answer it starts from Bratislava, and a late yes still counts until something is chosen. */
+function locate() {
+  return new Promise(go => {
+    let late = false;
+    const done = () => { store.set('ss7-located', true); go(); };
+    setTimeout(() => { late = true; go(); }, 8000);
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      const here = { lat: coords.latitude, lng: coords.longitude };
+      const [km, near] = [...airports.values()].map(a => [kmBetween(here, a), a]).sort((a, b) => a[0] - b[0])[0] ?? [];
+      if (near && km < 500 && state.from.join() === 'BTS' && near.code !== 'BTS') {
+        state.from = [near.code]; chips(); summaries();
+        toast(t('nearest', { x: near.name }));
+        if (late && !open) search();
+      }
+      done();
+    }, done, { maximumAge: 36e5, timeout: 20000 });
+  });
+}
 async function start() {
   labels(); status = 'loading'; progress = null; render();
   const key = 'ss5-airports-' + lang, kept = store.get(key, null), mine = lang;
@@ -1251,10 +1332,12 @@ async function start() {
   if (kept && Date.now() - kept.at > 864e5) load().catch(() => {});   // ready for the next visit
   state.from = state.from.filter(c => airports.has(c));
   chips();
+  if (mayLocate()) { locating = true; render(); await locate(); locating = false; }
   await search();
 }
 // Photos and weather are an extra: without them the list still works.
 fetch('places.json').then(x => (x.ok ? x.json() : {})).then(d => { facts = d; if (!open) render(); }, () => {});
+document.querySelectorAll('link[media=print]').forEach(l => (l.media = 'all'));   // the font, loaded without holding up the page
 atTop();
 start();
 loadMap();

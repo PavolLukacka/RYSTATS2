@@ -24,8 +24,14 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 |---|---|
 | `BEHIND_PROXY` | `true` na Renderi, aby limit platil pre skutočného návštevníka |
 | `PAGE_ORIGINS` | Adresy stránok, ktoré smú čítať ceny, oddelené čiarkou |
+| `GOOGLE_ID` | Verejné ID prihlásenia cez Google. Prázdne znamená, že prihlásenie je vypnuté a nič nie je zamknuté |
+| `SESSION_KEY` | Tajný kľúč na podpis preukazov, aspoň 32 náhodných znakov. Je len na Renderi, nikdy v gite |
 
-Tajné kľúče projekt nepotrebuje.
+## Zapnutie prihlásenia
+
+1. V Google Cloud vytvorte OAuth Client ID typu Web application s adresami `https://socialstrats.com`, `https://www.socialstrats.com` a `https://socialstrats.onrender.com`. Pre ukladanie ciest zapnite aj Google Drive API.
+2. Na Renderi nastavte `GOOGLE_ID` a `SESSION_KEY` a nasaďte server.
+3. Až potom vyplňte `GOOGLE_ID` vo `wwwroot/app.js` a zverejnite stránku.
 
 ## Obmedzenia bezplatného plánu
 

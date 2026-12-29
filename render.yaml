@@ -21,6 +21,12 @@ services:
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
 
   - type: web
     name: socialstrats-api
@@ -30,6 +36,11 @@ services:
     branch: rework
     healthCheckPath: /api/awake
     envVars:
+      # The same public client ID as in wwwroot/app.js. Empty means no signing in, and nothing is locked.
+      - key: GOOGLE_ID
+        value: ""
+      - key: SESSION_KEY
+        generateValue: true
       - key: BEHIND_PROXY
         value: "true"
       - key: PAGE_ORIGINS

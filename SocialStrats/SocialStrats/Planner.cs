@@ -6,6 +6,13 @@ record WizzStart(Fare[] Fares, string[] Places, bool Complete);
 /// <summary>Puts the airlines together: one airport list, one calendar, and trips that may mix airports and airlines.</summary>
 class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> log)
 {
+    /// <summary>Turns away airports nobody flies to, before any airline is asked about them.</summary>
+    public async Task CheckAsync(string[] codes, CancellationToken ct)
+    {
+        var known = await AirportsAsync("en", ct);
+        if (codes.FirstOrDefault(c => !known.ContainsKey(c)) is { } wrong) throw new BadInput($"No flights from or to {wrong}.");
+    }
+
     public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct) =>
         (await cache.SharedAsync($"all-airports:{lang}", ct, async (entry, ct) =>
         {

@@ -16,6 +16,7 @@ Stránka a server sú oddelené. Stránka sa preto otvorí hneď, aj keď bezpla
 | `Planner.cs` | Spája obe spoločnosti, hľadá kombinácie letísk |
 | `Ryanair.cs`, `Wizz.cs` | Ceny, letiská a trvanie letov jednotlivých spoločností |
 | `Courier.cs` | Posiela požiadavky slušným tempom, po odmietnutí si dá prestávku |
+| `Members.cs` | Prihlásenie cez Google a kto môže používať všetko |
 | `Shared.cs` | Rovnaké otázky viacerých ľudí spojí do jednej a odpoveď si zapamätá |
 
 Databáza nie je. Všetko zapamätané je v pamäti servera a po jeho uspaní zmizne.
@@ -43,4 +44,4 @@ Bez frameworku a bez build kroku. Po zmene súboru stačí obnoviť stránku.
 
 ## Súkromie
 
-Hľadanie a uložené cesty zostávajú v prehliadači. Prihlásenie cez Google je hotové, ale vypnuté, kým nie je v `account.js` vyplnené `GOOGLE_ID`. Po zapnutí sa uložené cesty ukladajú do vlastného Google Disku návštevníka a z Googlu sa nič nenačíta pred súhlasom.
+Hľadanie a uložené cesty zostávajú v prehliadači. Prihlásenie cez Google je hotové, ale vypnuté, kým nie je v `app.js` vyplnené `GOOGLE_ID`. Prihlásený návštevník si môže zvoliť aj ukladanie ciest do vlastného Google Disku. Z Googlu sa nič nenačíta pred súhlasom.

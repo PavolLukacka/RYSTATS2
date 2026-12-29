@@ -36,6 +36,7 @@ Program pre Windows (`SocialStrats.exe`) vytvorí na ploche príkaz `powershell 
 - [Architektúra](docs/architektura.md): ako to funguje a čo je v ktorom súbore
 - [API](docs/api.md): endpointy, parametre a tempo požiadaviek
 - [Nasadenie](docs/nasadenie.md): ako zverejniť zmenu, hosting a doména
+- [Bezpečnosť](docs/bezpecnost.md): prihlásenie, limity a výsledok testu
 - [Pôvodný tímový projekt](docs/povodny-projekt.md): prvá verzia s AI agentom a prínos členov tímu
 
 Prvá verzia stále beží na [rystats.azurewebsites.net](https://rystats.azurewebsites.net/).

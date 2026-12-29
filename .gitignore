@@ -5,3 +5,7 @@ obj/
 .vs/
 .idea/
 *.user
+
+# Made by tools/security
+tools/security/*.pem
+tools/security/stand/

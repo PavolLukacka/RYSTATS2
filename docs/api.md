@@ -2,7 +2,7 @@
 
 Server vracia JSON. Kód je v `SocialStrats/SocialStrats/Program.cs`.
 
-Limit je 600 požiadaviek za minútu na jedného návštevníka.
+Limit je 600 požiadaviek za minútu na jedno pripojenie. Keď je zapnuté prihlásenie, hosť má 80 za 10 minút a prihlásený 400 za minútu. Prihlásenie potom potrebujú `mixed`, `combinations`, `calendar`, `flights` a každé hľadanie s časmi; server inak vráti 401. Preukaz sa posiela v hlavičke `Authorization: Bearer`, vydáva ho `POST /api/session`.
 
 | Endpoint | Parametre |
 |---|---|

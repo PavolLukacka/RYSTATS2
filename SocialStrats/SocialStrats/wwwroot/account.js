@@ -1,11 +1,11 @@
 'use strict';
 
 /*
- * Cookie choice and signing in with Google. Signing in keeps the saved trips in a private folder of the visitor's own
- * Google Drive that only this app can read, so there is no user database. Nothing is loaded from Google Sign-In before consent.
+ * Cookie choice and signing in with Google. Google proves who someone is, and our server swaps that for its own pass
+ * (Members.cs). Separately, people can let the page keep their saved trips in a private folder of their own Google Drive.
+ * There is no user database. Nothing is loaded from Google Sign-In before consent.
  */
-const GOOGLE_ID = '';     // the public client ID from console.cloud.google.com. Empty hides signing in.
-const SCOPE = 'openid profile https://www.googleapis.com/auth/drive.appdata';
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const FILE = 'socialstrats.json';
 
 /* ---------- Cookie choice ---------- */
@@ -26,7 +26,7 @@ function cookieTexts() {
 }
 
 /* ---------- Google ---------- */
-let user = store.get('ss6-user', null);      // { name }
+let user = store.get('ss6-user', null);      // { name, drive }: drive is true once they let trips be kept there
 let gone = store.get('ss6-gone', {});         // removed trips and when, so another device does not bring them back
 let pass = null;                              // { token, until }
 try { pass = JSON.parse(sessionStorage.getItem('ss6-pass')); } catch { /* none */ }
@@ -79,7 +79,7 @@ function merge(mine, theirs) {
 }
 let syncing = null, syncAgain = false;
 function sync() {
-  if (!user) return Promise.resolve();
+  if (!user?.drive) return Promise.resolve();
   if (syncing) { syncAgain = true; return syncing; }
   return syncing = (async () => {
     do {
@@ -102,30 +102,61 @@ function sync() {
     } while (syncAgain);
   })().finally(() => { syncing = null; });
 }
-async function signIn() {
-  if (consent.get() !== 'all') return askConsent(signIn);
+let afterLogin = null;
+/** Opens the sign-in window. What the visitor was after goes on once they are in. */
+function askLogin(then = null) { afterLogin = then; openAccount(); }
+/** Puts Google's own button into the window. It hands us a proof of who signed in, which our server checks. */
+async function showGoogleButton() {
+  consent.set('all'); $('cookies').hidden = true;       // the window says that Google sets cookies, and this follows a click there
+  const box = $('googleButton');
+  box.replaceChildren(el('p', {}, t('loading')));
+  try {
+    await loadGoogle();
+    google.accounts.id.initialize({ client_id: GOOGLE_ID, callback: signIn, ux_mode: 'popup', auto_select: false });
+    box.replaceChildren();
+    google.accounts.id.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: lang, width: Math.min(320, box.clientWidth || 320) });
+  } catch { box.replaceChildren(el('p', {}, t('signInFailed'))); }
+}
+async function signIn({ credential }) {
+  try {
+    await awake;
+    const r = await fetch(`${SERVER}api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const { token, until, name } = await r.json();
+    session = { token, until }; store.set('ss7-session', session);
+    user = { name: name || 'Google' }; store.set('ss6-user', user);
+  } catch { return toast(t('signInFailed')); }
+  $('account').close(); accountButton(); timePop();
+  toast(t('signedIn'));
+  const then = afterLogin; afterLogin = null;
+  if (then) then(); else search();
+}
+/** Our server no longer takes the pass. */
+function dropSession() {
+  session = null; localStorage.removeItem('ss7-session');
+  user = null; localStorage.removeItem('ss6-user');
+  accountButton(); timePop(); if (open) renderDetail(); else render();
+}
+async function useDrive() {
   try {
     await getPass();
-    const who = await (await askGoogle('https://www.googleapis.com/oauth2/v3/userinfo')).json();
-    user = { name: who.name || who.given_name || 'Google' };
-    store.set('ss6-user', user); accountButton();
+    user.drive = true; store.set('ss6-user', user);
     await sync();
-    toast(t('signedIn'));
+    toast(t('driveOn')); openAccount();
   } catch (e) {
     if (!/popup_closed|access_denied/.test(e.message)) toast(t(e.message === 'scope' ? 'needDrive' : 'signInFailed'));
   }
-  accountButton();
 }
 function signOut() {
-  user = null; pass = null;
-  localStorage.removeItem('ss6-user'); sessionStorage.removeItem('ss6-pass');
-  $('account').close(); accountButton();
+  pass = null; sessionStorage.removeItem('ss6-pass');
+  $('account').close(); dropSession();
 }
 async function forget() {
   try {
     const id = await findFile();
     if (id) await askGoogle(`${drive}/${id}`, { method: 'DELETE' });
-    signOut(); toast(t('forgotten'));
+    user.drive = false; store.set('ss6-user', user);
+    $('account').close(); toast(t('forgotten'));
   } catch { toast(t('signInFailed')); }
 }
 
@@ -141,13 +172,18 @@ function accountButton() {
 function openAccount() {
   $('account').replaceChildren(
     el('h2', {}, user ? user.name : t('signIn')),
-    el('p', {}, t(user ? 'accountHint' : 'signInHint')),
+    el('p', {}, t(user?.drive ? 'accountHint' : user ? 'signInHint' : 'fullHint')),
     ...(user ? [
+      ...(user.drive ? [] : [el('button', { type: 'button', className: 'google', onclick: useDrive }, googleMark(), el('span', {}, t('useDrive')))]),
       el('button', { type: 'button', className: 'button', onclick: signOut }, t('signOut')),
-      el('button', { type: 'button', className: 'link', onclick: forget }, t('forget')),
-    ] : [el('button', { type: 'button', className: 'google', onclick() { $('account').close(); signIn(); } }, googleMark(), el('span', {}, t('withGoogle')))]),
+      ...(user.drive ? [el('button', { type: 'button', className: 'link', onclick: forget }, t('forget'))] : []),
+    ] : [
+      el('p', { className: 'small' }, t('googleCookies')),
+      el('div', { id: 'googleButton' }, el('button', { type: 'button', className: 'google', onclick: showGoogleButton }, googleMark(), el('span', {}, t('withGoogle')))),
+    ]),
     el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')));
-  $('account').showModal();
+  if (!$('account').open) $('account').showModal();
+  if (!user && consent.get() === 'all') showGoogleButton();
 }
 function googleMark() {
   const box = el('span', { 'aria-hidden': 'true' });
@@ -166,6 +202,8 @@ document.addEventListener('trips-changed', e => {
   store.set('ss6-gone', gone);
   sync().catch(() => toast(t('syncFailed')));
 });
-$('savedButton').addEventListener('click', () => { if (showSaved) sync().catch(() => toast(t('syncFailed'))); });
+for (const id of ['savedButton', 'miniSaved']) $(id).addEventListener('click', () => { if (showSaved) sync().catch(() => toast(t('syncFailed'))); });
+if (guest()) { user = null; timePop(); }
+
 accountButton();
-if (!consent.get()) askConsent(); else if (user) loadGoogle().then(() => (fresh() ? sync() : null)).catch(() => {});
+if (!consent.get()) askConsent(); else if (user?.drive) loadGoogle().then(() => (fresh() ? sync() : null)).catch(() => {});

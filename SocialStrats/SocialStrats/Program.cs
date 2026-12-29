@@ -5,9 +5,20 @@ using Microsoft.AspNetCore.ResponseCompression;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Every honest request is tiny, so big or slow ones are turned away early.
+builder.WebHost.ConfigureKestrel(o =>
+{
+    o.AddServerHeader = false;
+    o.Limits.MaxRequestBodySize = 16 * 1024;
+    o.Limits.MaxRequestLineSize = 4 * 1024;
+    o.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
+    o.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
+    o.Limits.MaxConcurrentConnections = 2000;
+});
+
 builder.Services.AddMemoryCache(o => o.SizeLimit = Shared.Room);
 // The page may live at another address than this server (see render.yaml).
-builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins((builder.Configuration["PAGE_ORIGINS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)).SetPreflightMaxAge(TimeSpan.FromDays(1))));
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins((builder.Configuration["PAGE_ORIGINS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)).WithHeaders("Authorization", "Content-Type").WithMethods("GET", "POST").SetPreflightMaxAge(TimeSpan.FromDays(1))));
 builder.Services.AddResponseCompression(o =>
 {
     o.EnableForHttps = true;   // nothing secret is ever sent, so this is safe
@@ -16,6 +27,7 @@ builder.Services.AddResponseCompression(o =>
 builder.Services.AddSingleton<Ryanair>();
 builder.Services.AddSingleton<Wizz>();
 builder.Services.AddSingleton<Planner>();
+builder.Services.AddSingleton<Members>();
 builder.Services.AddHttpClient(Courier.HttpName, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(20);
@@ -23,13 +35,22 @@ builder.Services.AddHttpClient(Courier.HttpName, client =>
     client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 });
 
-// Each visitor gets their own allowance, so one busy visitor cannot lock out the rest.
+// Each visitor gets their own allowance, so one busy visitor cannot lock out the rest. Guests get enough for several
+// full searches in ten minutes; people who signed in are counted by account, so sharing a network does not hurt them.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("api", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("api", ctx =>
+    {
+        var connection = Members.Connection(ctx.Connection.RemoteIpAddress);
+        return ctx.Items["member"] is string person ? Window("member " + person, 400, 1)
+            : ctx.RequestServices.GetRequiredService<Members>().Required ? Window("guest " + connection, 80, 10)
+            : Window(connection, 600, 1);
+    });
+    options.AddPolicy("sign-in", ctx => Window("sign-in " + Members.Connection(ctx.Connection.RemoteIpAddress), 10, 1));
+
+    static RateLimitPartition<string> Window(string who, int most, int minutes) => RateLimitPartition.GetFixedWindowLimiter(who,
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = most, Window = TimeSpan.FromMinutes(minutes) });
 });
 
 var app = builder.Build();
@@ -51,13 +72,34 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.Use((ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h.XContentTypeOptions = "nosniff";
+    h.XFrameOptions = "DENY";
+    h["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self), payment=()";
+    if (ctx.Request.Path.StartsWithSegments("/api")) h.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
+    return next(ctx);
+});
 app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors();
+app.Use(async (ctx, next) =>
+{
+    ctx.Items["member"] = await ctx.RequestServices.GetRequiredService<Members>().WhoAsync(ctx.Request);
+    await next(ctx);
+});
 app.UseRateLimiter();
 
 app.MapGet("/api/awake", (HttpContext ctx) => { ctx.Response.Headers.CacheControl = "no-store"; return "yes"; });
+app.MapPost("/api/session", async (Proof proof, Members members, HttpContext ctx, CancellationToken ct) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    try { return await members.SignInAsync(proof.Credential, ct) is { } pass ? Results.Ok(pass) : Results.Unauthorized(); }
+    catch (HttpRequestException) { return Results.StatusCode(StatusCodes.Status502BadGateway); }
+}).RequireRateLimiting("sign-in");
 app.MapGet("/privacy", () => Results.Redirect("/privacy.html"));
 
 var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(async (ctx, next) =>
@@ -65,7 +107,7 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
     try
     {
         var answer = await next(ctx);
-        ctx.HttpContext.Response.Headers.CacheControl = "public, max-age=300";   // the same search again need not come here
+        ctx.HttpContext.Response.Headers.CacheControl = "private, max-age=300";   // the same search again need not come here
         return answer;
     }
     catch (BadInput e)
@@ -86,53 +128,71 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
 });
 
 api.MapGet("/airports", async (string? lang, Planner planner, CancellationToken ct) =>
-    (await planner.AirportsAsync(lang, ct)).Values.OrderBy(a => a.Name));
+    (await planner.AirportsAsync(Input.Lang(lang), ct)).Values.OrderBy(a => a.Name));
+
+// Everything a guest cannot use goes through this.
+var full = api.MapGroup("").AddEndpointFilter(async (ctx, next) => MayUseAll(ctx.HttpContext) ? await next(ctx) : Results.Unauthorized());
+static bool MayUseAll(HttpContext ctx) => ctx.Items["member"] is string || !ctx.RequestServices.GetRequiredService<Members>().Required;
 
 // Ryanair answers for all places at once.
-api.MapGet("/fares", async ([AsParameters] Search search, Ryanair ryanair, CancellationToken ct) =>
+api.MapGet("/fares", async ([AsParameters] Search search, Ryanair ryanair, Planner planner, HttpContext ctx, CancellationToken ct) =>
 {
+    if (search.HasTimes && !MayUseAll(ctx)) return Results.Unauthorized();
     var (origins, query) = search.Read();
+    await planner.CheckAsync(origins, ct);
     if (!query.Airlines.Contains("FR")) return Results.Ok(Array.Empty<Fare>());
     var perOrigin = await Task.WhenAll(origins.Select(o => ryanair.FaresAsync(o, query, search.Lang, ct)));
     return Results.Ok(perOrigin.SelectMany(f => f).OrderBy(f => f.Price));
 });
 
 // Wizz Air has to be asked place by place, so the page gets a quick first answer and then the prices a few places at a time.
-api.MapGet("/wizz/places", async ([AsParameters] Search search, Planner planner, CancellationToken ct) =>
+api.MapGet("/wizz/places", async ([AsParameters] Search search, Planner planner, HttpContext ctx, CancellationToken ct) =>
 {
+    if (search.HasTimes && !MayUseAll(ctx)) return Results.Unauthorized();
     var (origins, query) = search.Read();
-    return await planner.WizzStartAsync(origins[0], query, search.Lang, ct);
+    await planner.CheckAsync(origins, ct);
+    return Results.Ok(await planner.WizzStartAsync(origins[0], query, search.Lang, ct));
 });
-api.MapGet("/wizz/fares", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
+api.MapGet("/wizz/fares", async ([AsParameters] Search search, string to, Planner planner, HttpContext ctx, CancellationToken ct) =>
 {
+    if (search.HasTimes && !MayUseAll(ctx)) return Results.Unauthorized();
     var (origins, query) = search.Read();
     var places = to.Split(',').Select(Input.Iata).Distinct().ToArray();
     Courier.WorkQuietly();
     if (places.Length > 10) throw new BadInput("Ask for at most 10 places at once.");
-    return await planner.WizzFaresAsync(origins[0], places, query, search.Lang, ct);
+    await planner.CheckAsync([.. origins, .. places], ct);
+    return Results.Ok(await planner.WizzFaresAsync(origins[0], places, query, search.Lang, ct));
 });
 
 // Slower than the plain searches, so the page asks for it afterwards.
-api.MapGet("/mixed", async ([AsParameters] Search search, string to, string? home, Planner planner, CancellationToken ct) =>
+full.MapGet("/mixed", async ([AsParameters] Search search, string to, string? home, Planner planner, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
     Courier.WorkQuietly();
+    await planner.CheckAsync([.. origins, Input.Iata(to)], ct);
     return new { trip = await planner.MixedAsync(origins, Input.Iata(to), home == "same", query, search.Lang, ct) };
 });
 
-api.MapGet("/combinations", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
+full.MapGet("/combinations", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
 {
     var (origins, query) = search.Read();
+    await planner.CheckAsync([.. origins, Input.Iata(to)], ct);
     return await planner.CombinationsAsync(origins, Input.Iata(to), query, search.Lang, ct);
 });
 
 // back is true for the way home. Wizz Air then uses the currency of the airport where the trip began.
-api.MapGet("/calendar", async (string from, string to, string month, bool? back, string? takeOff, string? land, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
-    await planner.CalendarAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Date(month + "-01"), Input.Currency(currency),
-        new LegTimes(Input.Span(takeOff), Input.Span(land)), Input.Airlines(airlines), ct));
+full.MapGet("/calendar", async (string from, string to, string month, bool? back, string? takeOff, string? land, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
+{
+    await planner.CheckAsync([Input.Iata(from), Input.Iata(to)], ct);
+    return await planner.CalendarAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Soon(month + "-01"), Input.Currency(currency),
+        new LegTimes(Input.Span(takeOff), Input.Span(land)), Input.Airlines(airlines), ct);
+});
 
-api.MapGet("/flights", async (string from, string to, string date, bool? back, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
-    await planner.FlightsAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Date(date), Input.Currency(currency), Input.Airlines(airlines), ct));
+full.MapGet("/flights", async (string from, string to, string date, bool? back, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
+{
+    await planner.CheckAsync([Input.Iata(from), Input.Iata(to)], ct);
+    return await planner.FlightsAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Soon(date), Input.Currency(currency), Input.Airlines(airlines), ct);
+});
 
 // Have the airport names ready before the first visitor asks for it.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
@@ -147,13 +207,19 @@ class BadInput(string message) : Exception(message);
 
 /// <summary>The search as it arrives in the address.</summary>
 record Search(string From, string Start, string End, string? Trip, int? NightsMin, int? NightsMax, string? OutDays, string? BackDays, string? BackBy,
-    string? OutTakeOff, string? OutLand, string? BackTakeOff, string? BackLand, string? Currency, string? Lang, string? Airlines)
+    string? OutTakeOff, string? OutLand, string? BackTakeOff, string? BackLand, string? Currency, [property: Microsoft.AspNetCore.Mvc.FromQuery(Name = "lang")] string? Language, string? Airlines)
 {
+    public bool HasTimes => $"{OutTakeOff}{OutLand}{BackTakeOff}{BackLand}" != "";
+
+    /// <summary>Only the languages we have, so made-up ones cannot fill the memory.</summary>
+    public string Lang => Input.Lang(Language);
+
     public (string[] Origins, FareQuery Query) Read()
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var first = Input.Date(Start);
         if (first < today) first = today;
+        if (first > today.AddDays(500)) throw new BadInput("That is too far ahead.");
         var last = Input.Date(End);
         if (last < first || last > first.AddDays(370)) throw new BadInput("Pick an end date within a year after the start date.");
 
@@ -163,6 +229,7 @@ record Search(string From, string Start, string End, string? Trip, int? NightsMi
         var min = Math.Clamp(NightsMin ?? 2, 1, 30);
         var most = Math.Clamp(NightsMax ?? 5, min, 30);
         var home = string.IsNullOrEmpty(BackBy) ? last.AddDays(most) : Input.Date(BackBy);
+        if (home > last.AddDays(400)) throw new BadInput("That is too far ahead.");
         if (home < first) throw new BadInput("The return has to be after the departure.");
         return (origins, new FareQuery(first, last, home, Trip == "return", min, most, Input.Days(OutDays), Input.Days(BackDays), Input.Currency(Currency),
             new LegTimes(Input.Span(OutTakeOff), Input.Span(OutLand)), new LegTimes(Input.Span(BackTakeOff), Input.Span(BackLand)), Input.Airlines(Airlines)));
@@ -184,6 +251,16 @@ static class Input
     public static DateOnly Date(string value) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
             ? d : throw new BadInput("Dates look like 2027-02-28.");
+
+    /// <summary>A date that airlines could sell now.</summary>
+    public static DateOnly Soon(string value)
+    {
+        var d = Date(value);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        return d >= today.AddDays(-32) && d <= today.AddDays(500) ? d : throw new BadInput("Pick a date within the next year.");
+    }
+
+    public static string Lang(string? value) => value is "sk" or "de" ? value : "en";
 
     public static string Currency(string? value) =>
         Currencies.FirstOrDefault(c => c.Equals(value, StringComparison.OrdinalIgnoreCase)) ?? "EUR";
