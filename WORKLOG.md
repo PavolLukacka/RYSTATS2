@@ -21,6 +21,16 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (search engines)
+Asked: great SEO.
+Done:
+- The home page has its own Slovak (`/mapa-letov/`) and German (`/flugkarte/`) address, linked with hreflang. `tools/pages.py` writes both from `index.html` and `i18n.js`: run `python tools/pages.py --home` and commit them after changing either. `publish-page.sh` stops if they are out of date.
+- City pages: cheapest months (Ryanair), a link to the map in their language, structured data. Refresh with `python tools/pages.py` every week or two.
+- New titles and descriptions with the words people search for.
+- Speed on phones: the page no longer jumps while loading (0.458 before, 0.05 now, measured locally), 23 full-size photos are now small ones, and browsers keep our versioned scripts for a year (`tools/_headers`).
+- `ff81642443ba7c31efef6c14d63d4ad1.txt` proves to Bing (IndexNow) that the site is ours. It is public on purpose.
+Checked: all three addresses, switching language, reload, 360 and 390 px.
+
 ## 2026-12-30, Claude (welcome window)
 Asked: a nice welcome with what the app is about on the first open.
 Done: `openHello` in `app.js`, `#hello`. A new browser sees it once (`ss9-welcomed`). The location is asked only after "Find my nearest airport" there, and the cookie choice comes after it closes. Links to one trip (`to=`) skip it. "How it works" at the bottom of the list opens it again.

@@ -1,5 +1,6 @@
 """Writes the pages for search engines: cheap flights from Bratislava, Vienna and Budapest in three languages, and sitemap.xml.
 Run it again now and then (python tools/pages.py), commit and publish, so the prices and dates on them stay recent.
+With --home it only writes the Slovak and German home pages from index.html, without asking anybody; publish-page.sh checks they are current.
 It asks our own price server a few questions, one search per airline and airport, the same as one visitor does."""
 import concurrent.futures as cf, datetime as dt, html, io, json, math, os, re, sys, unicodedata, urllib.request
 
@@ -9,6 +10,7 @@ SITE = 'https://socialstrats.com/'
 TODAY = dt.date.today()
 START, END = TODAY + dt.timedelta(1), TODAY + dt.timedelta(91)
 LANGS = ['sk', 'en', 'de']
+HOME = {'sk': 'mapa-letov', 'en': '', 'de': 'flugkarte'}
 SLUG = {
     'BTS': {'sk': 'lacne-letenky-z-bratislavy', 'en': 'cheap-flights-from-bratislava', 'de': 'billigfluege-ab-bratislava'},
     'VIE': {'sk': 'lacne-letenky-z-viedne', 'en': 'cheap-flights-from-vienna', 'de': 'billigfluege-ab-wien'},
@@ -70,7 +72,35 @@ T = {
         tipsText=['Probiere mehrere Termine. Dieselbe Strecke kann an einem anderen Tag ein Vielfaches weniger kosten.', 'Gib auf der Karte bis zu vier Flughäfen ein. Du kannst auch woanders landen, als du abgeflogen bist.', 'Im Preis ist nur kleines Gepäck enthalten. Für einen größeren Koffer, die Sitzplatzwahl und bevorzugtes Einsteigen verlangen die Airlines extra.'],
         foot='SocialStrats ist nicht mit Ryanair oder Wizz Air verbunden. Die Preise stammen von ihren öffentlichen Websites und ändern sich. Den endgültigen Preis siehst du bei der Buchung.', privacy='Datenschutz', other='In anderen Sprachen', and_=' und ', deg='{n} °C'),
 }
+MONTH = {'sk': 'január február marec apríl máj jún júl august september október november december'.split(), 'en': MONTHS['en'], 'de': MONTHS['de']}
+WHEN = {
+    'sk': dict(h='Kedy sú letenky najlacnejšie', p='Spiatočné lety Ryanairu {f} na 2 až 7 nocí podľa mesiaca odletu, zistené {t}.', head=['Mesiac', 'Miest do 50 €', 'Najlacnejšie']),
+    'en': dict(h='When flights are cheapest', p='Ryanair return flights {f} for 2 to 7 nights by month of departure, found on {t}.', head=['Month', 'Places under €50', 'Cheapest']),
+    'de': dict(h='Wann Flüge am günstigsten sind', p='Hin- und Rückflüge mit Ryanair {f} für 2 bis 7 Nächte nach Abflugmonat, gefunden am {t}.', head=['Monat', 'Ziele unter 50 €', 'Am günstigsten']),
+}
+MAP = {'sk': 'Mapa letov', 'en': 'Flight map', 'de': 'Flugkarte'}
 esc = html.escape
+
+def homes():
+    """The home page under a Slovak and a German address, with its texts in that language before any script runs."""
+    base = io.open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
+    own = io.open(os.path.join(ROOT, 'i18n.js'), encoding='utf-8').read()
+    text = {l: dict(re.findall(r"\b(mapTitle|mapDescription|howTitle|howText): '([^']+)'", own[own.index(f'\n  {l}: {{'):])[:4]) for l in LANGS}
+    for l in ('sk', 'de'):
+        page = base
+        for k, v in text['en'].items():
+            assert esc(v, False) in page, k
+            page = page.replace(esc(v, False), esc(text[l][k], False))
+        city = {x: re.findall(r"\['([\w-]+)', '([^']+)'\]", re.search(rf'\n  {x}: \[\[(.*)\]\],', own).group(0)) for x in ('en', l)}
+        for (s1, t1), (s2, t2) in zip(city['en'], city[l]):
+            page = page.replace(f'<a href="{s1}/">{t1}</a>', f'<a href="{s2}/">{t2}</a>')
+        for a, b in (('<html lang="en">', f'<html lang="{l}" data-lang="{l}">'), ('<meta charset="utf-8">', '<meta charset="utf-8">\n<!-- Written by tools/pages.py from index.html. Change that one. -->'),
+                     ("base-uri 'none'", "base-uri 'self'"), ('<meta name="viewport"', '<base href="../">\n<meta name="viewport"'),
+                     (f'<link rel="canonical" href="{SITE}">', f'<link rel="canonical" href="{SITE}{HOME[l]}/">'), (f'<meta property="og:url" content="{SITE}">', f'<meta property="og:url" content="{SITE}{HOME[l]}/">')):
+            assert page.count(a) == 1, a
+            page = page.replace(a, b)
+        os.makedirs(os.path.join(ROOT, HOME[l]), exist_ok=True)
+        io.open(os.path.join(ROOT, HOME[l], 'index.html'), 'w', encoding='utf-8', newline='\n').write(page)
 
 def get(path):
     for again in (True, False):
@@ -96,6 +126,9 @@ def main():
         names = dict(zip(['en', 'de'], ex.map(lambda l: get('airports?lang=' + l), ['en', 'de'])))
         fr = dict(zip(SLUG, ex.map(lambda a: get(f'fares?from={a}&{q}&airlines=FR'), SLUG)))
         w6 = dict(zip(SLUG, ex.map(lambda a: get(f'wizz/places?from={a}&{q}&airlines=W6'), SLUG)))
+        months = [(TODAY.year + (TODAY.month + i) // 12, (TODAY.month + i) % 12 + 1) for i in range(6)]
+        month_q = lambda y, m: f'start={dt.date(y, m, 1)}&end={dt.date(y + m // 12, m % 12 + 1, 1) - dt.timedelta(1)}&nightsMin=2&nightsMax=7&trip=return&currency=EUR&lang=en&airlines=FR'
+        by_month = {a: list(ex.map(lambda ym: get(f'fares?from={a}&{month_q(*ym)}'), months)) for a in SLUG}
     ports = {a['code']: a for a in names['en']}
     city = {l: {a['code']: a['name'].strip() for a in names[l]} for l in names}
     own = io.open(os.path.join(ROOT, 'i18n.js'), encoding='utf-8').read()
@@ -129,6 +162,14 @@ def main():
             warm = sorted((c for c in flies if weather.get(c, {}).get('high') and weather[c]['high'][1] >= 15), key=lambda c: (-weather[c]['high'][1], name[c]))[:10]
             warm_html = f'<h2>{t["warm"]}</h2>\n<p>{t["warmText"]}</p>\n<ul>' + ''.join(
                 f'<li>{esc(name[c])}, {esc(land(c))}: {t["deg"].format(n=weather[c]["high"][1])}' + (f', {price(best[c]["price"], l)}' if c in best else '') + '</li>' for c in warm) + '</ul>\n' if len(warm) > 2 else ''
+            w = WHEN[l]
+            when = ''.join(f'<tr><td>{MONTH[l][m-1]} {y}</td><td>{sum(f["price"] < 50 for f in fares)}</td><td>{esc(name[c["to"]])}, <b>{price(c["price"], l)}</b></td></tr>\n'
+                           for (y, m), fares in zip(months, by_month[a]) if fares for c in [min(fares, key=lambda f: f['price'])])
+            when_html = f'<h2>{w["h"]}</h2>\n<p>{w["p"].format(**v)}</p>\n<table>\n<thead><tr>{"".join("<th scope=col>" + h + "</th>" for h in w["head"])}</tr></thead>\n<tbody>\n{when}</tbody>\n</table>\n'
+            home = SITE + (HOME[l] + '/' if HOME[l] else '')
+            crumbs = json.dumps({'@context': 'https://schema.org', '@graph': [
+                {'@type': 'WebPage', 'name': t['h1'].format(**v), 'url': url(a, l), 'inLanguage': l, 'dateModified': str(TODAY), 'isPartOf': {'@id': SITE + '#site'}},
+                {'@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': 1, 'name': MAP[l], 'item': home}, {'@type': 'ListItem', 'position': 2, 'name': t['h1'].format(**v)}]}]}, ensure_ascii=False)
             lands = {}
             for c in flies: lands.setdefault(land(c), []).append(name[c])
             key = lambda s: unicodedata.normalize('NFD', s).encode('ascii', 'ignore').lower()
@@ -163,10 +204,11 @@ def main():
 <link rel="icon" href="../logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&amp;display=swap">
 <link rel="stylesheet" href="../app.css">
+<script type="application/ld+json">{crumbs}</script>
 </head>
 <body class="page fares">
 <main>
-<a class="home" href="../"><img src="../logo.svg" alt="" width="32" height="32">SocialStrats</a>
+<nav class="home"><a href="../{HOME[l] + "/" if HOME[l] else ""}"><img src="../logo.svg" alt="" width="32" height="32">SocialStrats</a><a href="../{HOME[l] + "/" if HOME[l] else ""}">{MAP[l]}</a></nav>
 <h1>{t['h1'].format(**v)}</h1>
 <p>{t['intro'].format(**v)}</p>
 <p><a class="button" rel="nofollow" href="{go(a)}">{t['cta']}</a></p>
@@ -177,7 +219,7 @@ def main():
 <tbody>
 {rows}</tbody>
 </table>
-{warm_html}<h2>{t['near']}</h2>
+{when_html}{warm_html}<h2>{t['near']}</h2>
 {near}<h2>{t['tips']}</h2>
 <ul>{''.join(f'<li>{x}</li>' for x in t['tipsText'])}</ul>
 <h2>{t['all']}</h2>
@@ -195,8 +237,9 @@ def main():
         print(a, len(flies), 'places,', len(best), 'prices, cheapest', top[0]['to'], top[0]['price'])
 
     path = os.path.join(ROOT, 'sitemap.xml')
-    keep = [u for u in re.findall(r'<url>.*?</url>', io.open(path, encoding='utf-8').read(), re.S) if not any(s in u for x in SLUG.values() for s in x.values())]
-    new = [f'<url><loc>{SITE}{SLUG[a][l]}/</loc><lastmod>{TODAY}</lastmod></url>' for a in SLUG for l in LANGS]
-    io.open(path, 'w', encoding='utf-8', newline='\n').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join(f'  {u}\n' for u in keep + new) + '</urlset>\n')
+    keep = [u for u in re.findall(r'<url>.*?</url>', io.open(path, encoding='utf-8').read(), re.S) if 'terms' in u]
+    new = [f'<url><loc>{SITE}{HOME[l] + "/" if HOME[l] else ""}</loc></url>' for l in ('en', 'sk', 'de')] + [f'<url><loc>{SITE}{SLUG[a][l]}/</loc><lastmod>{TODAY}</lastmod></url>' for a in SLUG for l in LANGS]
+    io.open(path, 'w', encoding='utf-8', newline='\n').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join(f'  {u}\n' for u in new + keep) + '</urlset>\n')
 
-main()
+homes()
+if '--home' not in sys.argv: main()

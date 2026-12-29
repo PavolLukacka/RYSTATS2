@@ -4,6 +4,8 @@
 # The price server on Render is separate: start its deploy in the Render dashboard.
 set -e
 cd "$(dirname "$0")/.."
+python tools/pages.py --home
+git diff --quiet HEAD -- SocialStrats/SocialStrats/wwwroot/mapa-letov SocialStrats/SocialStrats/wwwroot/flugkarte || { echo "index.html or its texts changed: commit mapa-letov and flugkarte too. Nothing published."; exit 1; }
 export GIT_INDEX_FILE="$(git rev-parse --absolute-git-dir)/page-index"
 rm -f "$GIT_INDEX_FILE"
 git read-tree HEAD:SocialStrats/SocialStrats/wwwroot
