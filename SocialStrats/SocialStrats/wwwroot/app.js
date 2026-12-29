@@ -2256,9 +2256,9 @@ const mayLocate = () => !store.get('ss7-located', false) && !!navigator.geolocat
 let welcome = '';                                      // the airport chosen by location, until we have said so
 function greet() { if (welcome) toast(t('nearest', { x: cityOf(welcome) })); welcome = ''; }
 /** Starts from the nearest airport, in the language spoken there. Without an answer it starts from Bratislava, and a late yes still counts until something is chosen. */
-function locate() {
+function locate(asked = false) {                       // asked: from the welcome window, while the first search already runs
   return new Promise(go => {
-    let late = false;
+    let late = asked;
     const done = () => { store.set('ss7-located', true); go(); };
     setTimeout(() => { late = true; go(); }, 8000);
     navigator.geolocation.getCurrentPosition(({ coords }) => {
@@ -2266,16 +2266,45 @@ function locate() {
       const [km, near] = [...airports.values()].map(a => [kmBetween(here, a), a]).sort((a, b) => a[0] - b[0])[0] ?? [];
       const found = near && km < 500, moved = found && state.from.join() === 'BTS' && near.code !== 'BTS';
       const speak = found && !chosenLang && !zoneLang && !store.get('ss2-lang') && !open ? LANDS[near.country] : null, other = speak && speak !== lang;
-      if (moved) { state.from = [near.code]; welcome = near.code; chips(); summaries(); }
+      if (moved) { state.from = [near.code]; chips(); summaries(); }
+      if (moved || (asked && found && state.from.join() === near.code)) welcome = near.code;
       if (other) { lang = speak; mapLanguage(); }
       done();
       if (!late) return;                               // start() goes on from here
       if (other) return start();
       greet();
       if (moved && !open) search();
-    }, done, { maximumAge: 36e5, timeout: 20000 });
+    }, () => { if (asked) toast(t('noPlace', { x: state.from.map(cityOf).join(', ') })); done(); }, { maximumAge: 36e5, timeout: 20000 });
   });
 }
+
+/* ---------- Welcome ---------- */
+/** Nobody has been here yet with this browser. Somebody who opens a link to one trip came to see that trip, so they get it at once. */
+const newcomer = !store.get('ss9-welcomed', false) && !store.get('ss6-consent', null) && !initialTrip;
+const SCENE = `<svg viewBox="0 0 440 170" aria-hidden="true"><g class="way"><path pathLength="1" d="M70 128Q120 40 214 44"/><path pathLength="1" d="M70 128Q190 70 322 88"/><path pathLength="1" d="M70 128Q210 160 372 136"/></g><circle cx="70" cy="128" r="9"/>${
+  [[214, 44, 0, 'R', '30'], [322, 88, 2, 'W', '57'], [372, 136, 4, 'R', '92']].map(([x, y, p, a, n]) => `<g class="tag p${p}"><rect x="${x - 36}" y="${y - 15}" width="72" height="30" rx="10"/><rect class="${a}" x="${x - 32}" y="${y - 11}" width="22" height="22" rx="7"/><text class="${a}" x="${x - 21}" y="${y + 5}">${a}</text><text x="${x + 12}" y="${y + 5}">${n} €</text></g>`).join('')}</svg>`;
+/** What the page does and how to begin. The browser asks for the location only after a click here, and the cookie choice waits until this is closed. */
+function openHello(then = () => {}) {
+  const box = $('hello'), ask = newcomer && mayLocate(), scene = el('div', { className: 'scene' });
+  let after = Promise.resolve();
+  scene.innerHTML = SCENE;
+  const button = (key, quiet, act) => el('button', { type: 'button', className: 'button' + (quiet ? ' quiet' : ''), onclick: () => { act?.(); box.close(); } }, t(key));
+  box.replaceChildren(scene, el('h2', { id: 'helloTitle' }, t('helloTitle')), el('p', {}, t('helloText')),
+    el('ol', {}, ...[1, 2, 3].map(n => el('li', {}, el('b', {}, t('hello' + n)), el('span', {}, t('hello' + n + 'Text'))))),
+    ...(ask ? [button('helloLocate', false, () => { after = locate(true); }), button('helloChoose', true, () => { after = null; })] : [button('helloGo', false)]));
+  box.onclose = async () => {
+    store.set('ss9-welcomed', true); store.set('ss7-located', true);
+    if (after) await after;
+    else if (phone.matches) {
+      openSearch($('miniOpen'));
+      while (document.body.classList.contains('searching')) await new Promise(r => setTimeout(r, 400));   // the cookie choice would cover it
+    } else $('airport').focus();
+    then();
+  };
+  box.onclick = e => { if (e.target === box) box.close(); };
+  box.showModal();
+}
+$('helloAgain').addEventListener('click', () => openHello());
 async function start() {
   labels(); status = 'loading'; progress = null; render();
   const key = 'ss5-airports-' + lang, kept = store.get(key, null), mine = lang;
@@ -2292,7 +2321,7 @@ async function start() {
   if (kept && Date.now() - kept.at > 864e5) load().catch(() => {});   // ready for the next visit
   state.from = state.from.filter(c => airports.has(c));
   chips();
-  if (mayLocate()) { locating = true; render(); await locate(); locating = false; }
+  if (!newcomer && mayLocate()) { locating = true; render(); await locate(); locating = false; }
   if (lang !== mine) return start();
   greet();
   await search(initialMax != null);

@@ -21,6 +21,11 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (welcome window)
+Asked: a nice welcome with what the app is about on the first open.
+Done: `openHello` in `app.js`, `#hello`. A new browser sees it once (`ss9-welcomed`). The location is asked only after "Find my nearest airport" there, and the cookie choice comes after it closes. Links to one trip (`to=`) skip it. "How it works" at the bottom of the list opens it again.
+Checked: location given and refused, choosing by hand, second visit, trip and airport links, sk/en/de, 360 and 390 px.
+
 ## 2026-12-29, Claude (pages for Google)
 Asked: index the site on Google, do what can be done.
 Done: Search Console: sitemap sent, home page asked for. `tools/pages.py` writes nine pages (Bratislava, Vienna, Budapest in sk, en, de) and `sitemap.xml` from our own price server; the home page links to them. Prices on them are from the day they were written and say so: run it again now and then, commit, publish. A linked trip (`to=`) now opens as soon as it is known, not after the whole Wizz Air check. `publish-page.sh` handles pages in folders.
