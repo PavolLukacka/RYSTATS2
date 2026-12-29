@@ -27,7 +27,6 @@ function cookieTexts() {
 
 /* ---------- Google ---------- */
 let user = store.get('ss6-user', null);      // { name, drive }: drive is true once they let trips be kept there
-let gone = store.get('ss6-gone', {});         // removed trips and when, so another device does not bring them back
 let pass = null;                              // { token, until }
 try { pass = JSON.parse(sessionStorage.getItem('ss6-pass')); } catch { /* none */ }
 let google_;
@@ -77,21 +76,24 @@ function merge(mine, theirs) {
     if (stamp(f) >= (removed[id] ?? -1) && stamp(f) >= (known ? stamp(known) : -1)) byId.set(id, f);
   }
   for (const id of byId.keys()) delete removed[id];
-  return { saved: [...byId.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)).slice(0, 50), gone: Object.fromEntries(Object.entries(removed).sort((a, b) => b[1] - a[1]).slice(0, 200)) };
+  // Never drop synced overflow silently; new manual saves check MAX_SAVED explicitly.
+  return { saved: [...byId.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)), gone: Object.fromEntries(Object.entries(removed).sort((a, b) => b[1] - a[1]).slice(0, 200)) };
 }
 let syncing = null, syncAgain = false;
 function sync() {
-  if (!user?.drive) return Promise.resolve();
+  if (!user?.drive || !planKey) return Promise.resolve();
   if (syncing) { syncAgain = true; return syncing; }
+  const syncKey = planKey;
   return syncing = (async () => {
     do {
       syncAgain = false;
       const id = await findFile();
+      if (!user || planKey !== syncKey) return;
       const theirs = id ? await (await askGoogle(`${drive}/${id}?alt=media`)).json().catch(() => ({})) : {};
+      if (!user || planKey !== syncKey) return;
       const all = merge({ saved, gone }, { saved: Array.isArray(theirs.saved) ? theirs.saved : [], gone: theirs.gone ?? {} });
-      if (!user) return;
       saved = all.saved; gone = all.gone;
-      store.set('ss2-saved', saved); store.set('ss6-gone', gone);
+      savePlans(); saveGone();
       const body = JSON.stringify(all);
       if (id) await askGoogle(`${upload}/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
       else {
@@ -100,8 +102,8 @@ function sync() {
         form.append('file', new Blob([body], { type: 'application/json' }));
         await askGoogle(`${upload}?uploadType=multipart`, { method: 'POST', body: form });
       }
-      render();
-    } while (syncAgain);
+      if (planKey === syncKey) render();
+    } while (syncAgain && user?.drive && planKey === syncKey);
   })().finally(() => { syncing = null; });
 }
 let afterLogin = null;
@@ -119,24 +121,62 @@ async function showGoogleButton() {
     google.accounts.id.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: lang, width: Math.min(320, box.clientWidth || 320) });
   } catch { box.replaceChildren(el('p', {}, t('signInFailed'))); }
 }
+function askImportGuest(guestSaved, guestGone) {
+  const box = $('importPlans');
+  const finish = copy => {
+    box.close();
+    if (!copy || !planKey) return;
+    const all = merge({ saved, gone }, { saved: guestSaved, gone: guestGone });
+    saved = all.saved; gone = all.gone;
+    savePlans(); saveGone();
+    localStorage.removeItem('ss2-saved');
+    localStorage.removeItem('ss6-gone');
+    render();
+    if (user?.drive) sync().catch(() => toast(t('syncFailed')));
+  };
+  box.replaceChildren(
+    el('h2', { id: 'importPlansTitle' }, t('importPlansTitle')),
+    el('p', {}, t('importPlansHint', { n: guestSaved.length })),
+    el('button', { type: 'button', className: 'button', onclick: () => finish(true) }, t('importCopy')),
+    el('button', { type: 'button', className: 'link', onclick: () => finish(false) }, t('importSeparate')));
+  if (!box.open) box.showModal();
+}
 async function signIn({ credential }) {
+  const prevKey = planKey;
+  const guestSaved = !prevKey ? store.get('ss2-saved', []) : [];
+  const guestGone = !prevKey ? store.get('ss6-gone', {}) : {};
   try {
-    await awake;
+    await ensureAwake();
     const r = await fetch(`${SERVER}api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const { token, until, name } = await r.json();
     session = { token, until }; store.set('ss7-session', session);
     user = { name: name || 'Google' }; store.set('ss6-user', user);
+    loadPlansBucket(activeKey());
   } catch { return toast(t('signInFailed')); }
-  $('account').close(); accountButton(); timePop();
+  showSaved = false;
+  closeDetail(false);
+  $('account').close(); accountButton(); timePop(); render();
   toast(t('signedIn')); if (premium.offered) loadPremium();
+  const knownIds = new Set(saved.map(tripId));
+  const extraGuest = Array.isArray(guestSaved) ? guestSaved.filter(f => !knownIds.has(tripId(f))) : [];
+  if (extraGuest.length) askImportGuest(extraGuest, {});
   const then = afterLogin; afterLogin = null;
   if (then) then(); else search();
 }
-/** Our server no longer takes the pass. */
-function dropSession() {
+/** Our server no longer takes the pass, or the user signed out. */
+function dropSession(clearAccountLocal = false) {
+  const oldKey = planKey;
+  if (clearAccountLocal && oldKey) {
+    const b = bucketKeys(oldKey);
+    localStorage.removeItem(b.saved);
+    localStorage.removeItem(b.gone);
+  }
   session = null; localStorage.removeItem('ss7-session');
   user = null; localStorage.removeItem('ss6-user');
+  if (showSaved) closeDetail(false);
+  showSaved = false;
+  loadPlansBucket(null);
   if (premium.offered) premium.active = false;
   accountButton(); timePop(); if (open) renderDetail(); else render();
 }
@@ -151,8 +191,21 @@ async function useDrive() {
   }
 }
 function signOut() {
+  const hadDrive = !!user?.drive;
   pass = null; sessionStorage.removeItem('ss6-pass');
-  $('account').close(); dropSession();
+  $('account').close(); dropSession(hadDrive);
+}
+function clearLocalPlans() {
+  saved = []; gone = {}; checks = new Map(); picks = new Set(); editing = null;
+  if (planKey) {
+    const b = bucketKeys(planKey);
+    localStorage.removeItem(b.saved);
+    localStorage.removeItem(b.gone);
+  }
+  $('account').close();
+  if (showSaved) closeDetail(false);
+  render();
+  toast(t('clearedLocalPlans'));
 }
 async function forget() {
   try {
@@ -180,7 +233,7 @@ function openAccount() {
       ...(premium.offered ? [el('button', { type: 'button', className: 'link', onclick: () => { $('account').close(); openPremium(); } }, premium.active ? t('premiumManage') : 'SocialStrats Premium')] : []),
       ...(user.drive ? [] : [el('button', { type: 'button', className: 'google', onclick: useDrive }, googleMark(), el('span', {}, t('useDrive')))]),
       el('button', { type: 'button', className: 'button', onclick: signOut }, t('signOut')),
-      ...(user.drive ? [el('button', { type: 'button', className: 'link', onclick: forget }, t('forget'))] : []),
+      ...(user.drive ? [el('button', { type: 'button', className: 'link', onclick: forget }, t('forget'))] : saved.length ? [el('button', { type: 'button', className: 'link', onclick: clearLocalPlans }, t('clearLocalPlans'))] : []),
     ] : [
       el('p', { className: 'small' }, t('googleCookies')),
       el('div', { id: 'googleButton' }, el('button', { type: 'button', className: 'google', onclick: showGoogleButton }, googleMark(), el('span', {}, t('withGoogle')))),
@@ -205,7 +258,7 @@ if (/^cs_\w+$/.test(params.get('premium') ?? '')) {
   history.replaceState(null, '', location.pathname);
   if (session) afterPaying(params.get('premium'));
 }
-for (const id of ['premium', 'meet']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
+for (const id of ['premium', 'meet', 'plansFull', 'importPlans']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
 $('accountButton').addEventListener('click', openAccount);
 $('account').addEventListener('click', e => { if (e.target === $('account')) $('account').close(); });
 $('cookieYes').addEventListener('click', () => answerConsent(true));
@@ -215,7 +268,7 @@ $('lang').addEventListener('change', () => { accountButton(); cookieTexts(); });
 // Saving, removing and opening the saved trips are clicks, so Google may renew the pass then.
 document.addEventListener('trips-changed', e => {
   if (e.detail) gone[e.detail] = Date.now();
-  store.set('ss6-gone', gone);
+  saveGone();
   sync().catch(() => toast(t('syncFailed')));
 });
 for (const id of ['savedButton', 'miniSaved']) $(id).addEventListener('click', () => { if (showSaved) sync().catch(() => toast(t('syncFailed'))); });
