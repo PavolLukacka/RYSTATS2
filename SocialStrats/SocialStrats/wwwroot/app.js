@@ -1,5 +1,8 @@
 'use strict';
 
+// Old DNS records still lead some people to the copy on GitHub, which has no https. Cloudflare always answers with https, so this ends by itself.
+if (location.protocol === 'http:' && location.hostname === 'socialstrats.com') location.replace('https://socialstrats.onrender.com' + location.pathname + location.search);
+
 /* ---------- Small helpers ---------- */
 const $ = id => document.getElementById(id);
 const store = {
@@ -192,7 +195,7 @@ const cityOf = code => airports.get(code)?.name ?? code;
 // On the public site a separate small server gives the prices. It sleeps when nobody uses it and needs about a minute to wake.
 const SERVER = /(^|\.)(socialstrats\.com|onrender\.com)$/.test(location.hostname) ? 'https://socialstrats-api.onrender.com/' : '';
 /** The public client ID from console.cloud.google.com. Empty means no signing in, and then nothing is locked. */
-const GOOGLE_ID = '';
+const GOOGLE_ID = '509753772853-mpg4reimlb56isom5hd13mv2vhgdhljd.apps.googleusercontent.com';
 let session = store.get('ss7-session', null);        // { token, until }: our server's pass after signing in with Google
 /** Extracts the anonymous 24-hex member code from our server's pass (never name or email). */
 function accountKeyFromToken(token) {

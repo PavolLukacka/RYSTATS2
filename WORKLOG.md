@@ -21,6 +21,15 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude (go-live)
+Asked: publish Antigravity's update, everything on https, Stripe live.
+Done:
+- `Planner.cs`: Meet no longer overflows when nobody has a flight home from a place (all `backs` empty made `decimal` overflow and failed the whole search).
+- `app.js`: http visitors sent to the old GitHub copy by old DNS records go on to https://socialstrats.onrender.com. `GOOGLE_ID` filled in, which switches on signing in and the guest limits.
+- `render.yaml`: `GOOGLE_ID`, and `PAGE_ORIGINS` without plain http.
+Checked: 11 real Ryanair searches gave identical answers on dc9a336 and the new code. `premium.py` and `pentest.py` 0 failed. Page opened locally in Chrome.
+Open: the owner enters the Stripe keys on Render and switches on Managed Payments in Stripe. Seller details, terms and withdrawal are still missing on the page.
+
 ## 2026-12-29, Antigravity (performance & algorithms)
 Asked: optimize the app to be very fast, performant, and efficient using the best algorithms.
 Done:

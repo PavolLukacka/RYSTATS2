@@ -38,7 +38,7 @@ services:
     envVars:
       # The same public client ID as in wwwroot/app.js. Empty means no signing in, and nothing is locked.
       - key: GOOGLE_ID
-        value: ""
+        value: 509753772853-mpg4reimlb56isom5hd13mv2vhgdhljd.apps.googleusercontent.com
       - key: SESSION_KEY
         generateValue: true
       # Premium. Typed in on Render only. Without them nothing is sold.
@@ -52,5 +52,4 @@ services:
       - key: BEHIND_PROXY
         value: "true"
       - key: PAGE_ORIGINS
-        # Plain http is only here until GitHub issues the certificate. Remove it before signing in is switched on.
-        value: https://socialstrats.com,https://www.socialstrats.com,https://socialstrats.onrender.com,http://socialstrats.com
+        value: https://socialstrats.com,https://www.socialstrats.com,https://socialstrats.onrender.com

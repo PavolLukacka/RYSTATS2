@@ -256,7 +256,8 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
                 var backs = await Task.WhenAll(homes.Select(h => DaysAsync(place, h, true, q.Start, q.BackBy, q.BackDays, q, ct)));
                 decimal bestSum = decimal.MaxValue;
                 int bestOut = 0, bestBack = 0;
-                var backMin = backs.Sum(b => b.Count > 0 ? b.Values.Min(f => f.Price) : decimal.MaxValue / homes.Length);
+                if (backs.Any(b => b.Count == 0)) return null;   // somebody cannot get home from here
+                var backMin = backs.Sum(b => b.Values.Min(f => f.Price));
                 foreach (var outDay in outs[0].Keys)
                 {
                     decimal outSum = 0;
