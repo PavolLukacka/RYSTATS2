@@ -21,6 +21,23 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Antigravity (performance & algorithms)
+Asked: optimize the app to be very fast, performant, and efficient using the best algorithms.
+Done:
+- `app.js`, `app.css`:
+  - Eliminated repeated NFD Unicode normalization via cached `airportTermsCache` (cleared on language switch) and pre-synced `activeQuery` / `activeCountry` per render pass.
+  - Added `placesByKey` (`Map`) and `savedIds` (`Set`) for `O(1)` destination and saved-trip lookups (moved `loadPlansBucket()` after `tripId` initialization).
+  - Cached `Intl.PluralRules`, `date()`, `monthName()`, `country()`, and per-render `priceScale` (`scaleNow()`), turning row color-stepping from `O(N^2 log N)` to `O(1)`.
+  - Replaced `drawMap()`'s nested `O(K^3)` cluster overlap checks and repeated `latLngToLayerPoint()` calls with a spatial hash grid (`160×48 px` cells), single-pass projection caching (`ptCache`), `O(1)` running centroid sums (`sumX`/`sumY`), and lazy sorting (sort only inside `openCluster()`).
+  - Precomputed zoom-8 projected points inside `curve()` so `moveTo()` plane animation frames do zero map projections.
+  - Added `requestAnimationFrame` coalescing (`rafRender()`) and debounced URL sync (`syncUrlSoon()`, 200 ms) for `#max` and `#q` inputs, plus `content-visibility: auto; contain-intrinsic-size: 0 116px;` on `.list li`.
+- `Planner.cs`:
+  - Replaced `weekdays.Split(',')` inside loops with a zero-allocation 7-bit `DayMask` (`O(1)` bit test).
+  - Added branch-and-bound lower-bound pruning in `PairAsync` (sorted outbound options + day-indexed inbound lists), `MeetAsync` (direct loops with `backMin`), and `ToursAsync` (direct loops with `minHop`/`minBack`).
+  - Grouped Ryanair timetable flights by date in `OptionsAsync` (`O(D + T)` instead of `O(D * T)`).
+Checked: `dotnet build -c Debug` (0 warnings), headless CDP regression suite (`verify_plans.py`: `FAILURES: 0`), 200-destination headless Chrome benchmark (`filterMs: 0.13 ms`, `mapMs: 1.72 ms`, `renderMs: 9.55 ms`), and browser smoke check at 1280 px and 390 px (live search, route curve & plane animation, cluster card sorting & Escape close) with zero console/page errors.
+Open: not pushed or published yet.
+
 ## 2026-12-29, Antigravity (desktop nav bar, Codex review fixes)
 Asked: continue where Codex left off on the approved review cards, then rework the desktop top navigation bar.
 Done:

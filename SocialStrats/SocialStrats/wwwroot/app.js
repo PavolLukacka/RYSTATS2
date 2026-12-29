@@ -121,6 +121,7 @@ const activeTimes = () => TIMES.filter(k => state[k] && (state.trip === 'return'
 
 let airports = new Map();
 let places = [];          // one entry per destination: { key, fares: [cheapest first] }
+let placesByKey = new Map(); // O(1) lookup by airport code
 let status = 'loading';   // loading | ready | failed | busy | empty
 let max = initialMax;     // highest price; null means no limit
 let open = null;          // the trip shown in detail
@@ -130,22 +131,54 @@ let theme = THEMES.includes(params.get('theme')) ? params.get('theme') : '';
 let tips = null;          // which three picks are on show; null means the whole list
 let asked = null;         // the last search as it was sent
 let checks = new Map();   // saved trip id -> { state: 'ok'|'gone'|'error', ... }
+let savedIds = new Set(); // O(1) membership check for saved trips
+let activeScale = null;   // cached per render pass to avoid O(N^2 log N) sorting
+let activeScaleKey = '';  // invalidation key for activeScale
+let activeQuery = '';     // normalized search query for current pass
+let activeCountry = '';   // selected country code for current pass
 
 /* ---------- Language and formatting ---------- */
 const t = (key, vars = {}) => (TEXT[lang][key] ?? TEXT.en[key]).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
 const locale = () => ({ en: 'en-GB', sk: 'sk-SK', de: 'de-DE' })[lang];
-const formats = {};
+const formats = {}, dateCache = new Map(), monthCache = new Map(), countryCache = new Map();
 const cached = (name, make) => (formats[lang + name] ??= make());
+const pluralRules = () => cached('plural', () => new Intl.PluralRules(locale()));
 function money(value, currency = state.currency, round = false) {
   const digits = round || value >= 1000 || currency === 'HUF' ? 0 : 2;
   return cached(currency + digits, () => new Intl.NumberFormat(locale(), { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: digits, maximumFractionDigits: digits })).format(value);
 }
-const date = s => cached('date', () => new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })).format(day(s));
-const monthName = ym => { const s = cached('month', () => new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' })).format(day(ym + '-01')); return s[0].toUpperCase() + s.slice(1); };
-const country = code => { try { return cached('country', () => new Intl.DisplayNames(locale(), { type: 'region' })).of(code); } catch { return code; } };
+const date = s => {
+  const k = lang + s.slice(0, 10);
+  let out = dateCache.get(k);
+  if (out === undefined) {
+    out = cached('date', () => new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })).format(day(s));
+    if (dateCache.size > 1000) dateCache.clear();
+    dateCache.set(k, out);
+  }
+  return out;
+};
+const monthName = ym => {
+  const k = lang + ym;
+  let out = monthCache.get(k);
+  if (out === undefined) {
+    const s = cached('month', () => new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' })).format(day(ym + '-01'));
+    out = s[0].toUpperCase() + s.slice(1);
+    monthCache.set(k, out);
+  }
+  return out;
+};
+const country = code => {
+  const k = lang + code;
+  let out = countryCache.get(k);
+  if (out === undefined) {
+    try { out = cached('country', () => new Intl.DisplayNames(locale(), { type: 'region' })).of(code); } catch { out = code; }
+    countryCache.set(k, out);
+  }
+  return out;
+};
 const nights = n => {
   if (n === 0) return t('sameDay');
-  const form = 'nights_' + new Intl.PluralRules(locale()).select(n);
+  const form = 'nights_' + pluralRules().select(n);
   return t(form in TEXT[lang] ? form : 'nights_other', { n });
 };
 const clock = s => s.slice(11, 16);
@@ -179,12 +212,12 @@ function loadPlansBucket(key = activeKey()) {
   planKey = key;
   const b = bucketKeys(key), s = store.get(b.saved, []), g = store.get(b.gone, {});
   saved = Array.isArray(s) ? s : [];
+  savedIds = new Set(saved.map(tripId));
   gone = g && typeof g === 'object' && !Array.isArray(g) ? g : {};
   checks = new Map(); picks = new Set(); editing = null;
 }
-const savePlans = () => store.set(bucketKeys(planKey).saved, saved);
+const savePlans = () => { savedIds = new Set(saved.map(tripId)); store.set(bucketKeys(planKey).saved, saved); };
 const saveGone = () => store.set(bucketKeys(planKey).gone, gone);
-loadPlansBucket();
 /** A guest can search. Calendars, other flights, times and the full Wizz Air check need signing in; the server insists on it too. */
 const guest = () => !!GOOGLE_ID && !!SERVER && !(session?.until > Date.now());
 let asleep = false, serverAwake = !SERVER, wakePromise = null, wakeFailed = false;
@@ -270,7 +303,9 @@ function group(fares, known) {
     if (!split(f)) place.same.push(f); else place.mixed ??= f;
   }
   for (const p of byPlace.values()) blend(p);
-  return [...byPlace.values()].filter(p => p.fares.length);
+  const grouped = [...byPlace.values()].filter(p => p.fares.length);
+  placesByKey = new Map(grouped.map(p => [p.key, p]));
+  return grouped;
 }
 /** All trips we know to a place, cheapest first: ordinary returns and the best one made of two tickets. */
 function blend(p) {
@@ -308,8 +343,7 @@ async function search(keepFilters = false) {
   if (guest()) TIMES.forEach(k => (state[k] = null));
   summaries();
   closeDetail(false);
-  if (!keepFilters) max = null;
-  places = []; showSaved = false; tips = null; progress = null; pairing = null;
+  max = keepFilters ? max : null; places = []; placesByKey = new Map(); showSaved = false; tips = null; progress = null; pairing = null;
   if (!state.from.length) { status = 'empty'; return render(true); }
   const days = list => list.map(d => WEEKDAYS[d - 1]).join(',');
   const query = { from: state.from.join(','), ...range(), trip: state.trip, currency: state.currency, lang, outDays: days(state.outDays), outTakeOff: spanText(state.outOff), outLand: spanText(state.outLand) };
@@ -724,10 +758,16 @@ function chips() {
 function setFrom(list) { state.from = list; chips(); tripPop(); search(); }
 
 let picked = 0, airportDrag = null, pickingAirport = false, blurTimer = null;
-/** Shared normalized search terms so aliases (e.g. Praha / Prague) work in both departure and destination boxes. */
+const airportTermsCache = new Map();
+/** Shared normalized search terms cached per airport so aliases (e.g. Praha / Prague) match in O(1) normalization cost. */
 function airportTerms(code, fallbackCity = '') {
+  const key = `${lang}:${code}:${fallbackCity}`;
+  let terms = airportTermsCache.get(key);
+  if (terms) return terms;
   const a = airports.get(code);
-  return [...new Set([cityOf(code), fallbackCity, a?.name ?? '', ...(a?.aliases ?? []), code, a ? country(a.country) : ''].filter(Boolean).map(plain))];
+  terms = [...new Set([cityOf(code), fallbackCity, a?.name ?? '', ...(a?.aliases ?? []), code, a ? country(a.country) : ''].filter(Boolean).map(plain))];
+  airportTermsCache.set(key, terms);
+  return terms;
 }
 function suggest() {
   const input = $('airport'), box = $('airports'), q = plain(input.value.trim()), home = airports.get(state.from[0]);
@@ -817,7 +857,8 @@ function labelsFor(fares) {
 
 /* ---------- List ---------- */
 const tripId = f => [f.from, f.to, f.out.departs.slice(0, 16), f.back?.departs.slice(0, 16) ?? '', f.currency, ...(mixed(f) ? [f.home] : []), ...(airlinesOf(f).join() === 'FR' ? [] : [by(f.out), f.back ? by(f.back) : ''])].join('-');
-const isSaved = f => saved.some(s => tripId(s) === tripId(f));
+loadPlansBucket();
+const isSaved = f => savedIds.has(tripId(f));
 const isPastTrip = f => f.out.departs.slice(0, 10) < today;
 function removeSavedByIds(ids) {
   const drop = new Set(ids);
@@ -889,10 +930,16 @@ function keepButton(f) {
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h12v17l-6-4.500-6 4.500z"/></svg>';
   return b;
 }
+function syncFilterState() {
+  activeQuery = plain($('q').value.trim());
+  activeCountry = $('country').value;
+  activeScale = null;
+  activeScaleKey = '';
+}
 function matches(p) {
-  const f = p.fares[0], q = plain($('q').value.trim());
-  const hit = !q || airportTerms(f.to, f.city).some(term => term.includes(q));
-  return hit && (!$('country').value || f.country === $('country').value) && (!theme || !!facts[f.to]?.themes.includes(theme));
+  const f = p.fares[0];
+  const hit = !activeQuery || airportTerms(f.to, f.city).some(term => term.includes(activeQuery));
+  return hit && (!activeCountry || f.country === activeCountry) && (!theme || !!facts[f.to]?.themes.includes(theme));
 }
 const within = f => max == null || f.price <= max;
 const visible = () => { const list = places.filter(p => matches(p) && within(p.fares[0])).sort(order); if (!holdOrder) lastOrder = list.map(p => p.key); return list; };
@@ -915,7 +962,7 @@ const headLine = f => {
   return el('span', { className: 'head' }, el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: cls }, label));
 };
 function row(f, change, label) {
-  const gain = split(f) && !showSaved ? Math.min(...(places.find(p => p.key === f.to)?.same ?? []).map(x => x.price)) - f.price : 0;
+  const gain = split(f) && !showSaved ? Math.min(...(placesByKey.get(f.to)?.same ?? []).map(x => x.price)) - f.price : 0;
   const w = weather(f);
   const about = [country(f.country), state.from.length > 1 || showSaved ? t('fromAirport', { x: cityOf(f.from) }) : '', mixed(f) && !gain ? t('homeTo', { x: cityOf(f.home) }) : '', f.back ? nights(f.nights) : '', w ? t('usually', { t: w.high }) : '',
     state.sort === 'value' && !showSaved ? t('per100', { p: money((f.price / f.km / (f.back ? 2 : 1)) * 100, f.currency) }) : ''].filter(Boolean);
@@ -940,6 +987,7 @@ function loginCard(text, then) {
 }
 const withLogin = rows => { if (guest() && rows.length > 4) rows.splice(4, 0, loginCard('fullHint', search)); return rows; };
 function render(newResults = false) {
+  syncFilterState();
   $('savedButton').textContent = saved.length ? `${t('saved')} (${saved.length})` : t('saved');
   $('savedButton').setAttribute('aria-pressed', String(showSaved));
   $('miniSaved').setAttribute('aria-pressed', String(showSaved)); $('miniSaved').setAttribute('aria-label', $('savedButton').textContent);
@@ -1690,10 +1738,14 @@ function priceScale(prices) {
   const step = price => Math.max(0, Math.min(STEPS - 1, Math.floor((Math.log(Math.max(1, price) / low) / Math.log(high / low)) * STEPS)));
   return { low, high, step, tone: price => 'p' + step(price) };
 }
-/** The scale the list and the map share. Saved trips in different currencies have none. */
+/** The scale the list and the map share, cached per render pass. Saved trips in different currencies have none. */
 function scaleNow() {
+  const key = showSaved ? `S:${saved.length}:${saved[0]?.currency ?? ''}` : `P:${places.length}:${activeQuery}:${activeCountry}:${theme}`;
+  if (activeScaleKey === key) return activeScale;
   const fares = showSaved ? saved : places.filter(matches).map(p => p.fares[0]);
-  return fares.length && new Set(fares.map(f => f.currency)).size === 1 ? priceScale(fares.map(f => f.price)) : null;
+  activeScaleKey = key;
+  activeScale = fares.length && new Set(fares.map(f => f.currency)).size === 1 ? priceScale(fares.map(f => f.price)) : null;
+  return activeScale;
 }
 const toneOf = f => scaleNow()?.tone(f.price) ?? '';
 /** The small key on the map: what the shades and the tail fins mean. */
@@ -1719,7 +1771,7 @@ function openCluster(group) {
   clusterCard = card;
   card.querySelector('ul button')?.focus({ preventScroll: true });
 }
-/** Puts prices on the map, cheapest first. Colliding in-budget markers group into a tappable cluster so no badge is covered. */
+/** Puts prices on the map, cheapest first. Colliding in-budget markers group via a spatial hash grid in amortized O(N) time. */
 function drawMap() {
   if (!map) return;
   marks.clearLayers(); icons.clear();
@@ -1730,6 +1782,12 @@ function drawMap() {
     const box = boxOf(p, w, h);
     if (taken.some(b => hits(box, b))) return false;
     return taken.push(box);
+  };
+  const ptCache = new Map();
+  const project = f => {
+    let p = ptCache.get(f.to);
+    if (!p) { p = map.latLngToLayerPoint([f.lat, f.lng]); ptCache.set(f.to, p); }
+    return p;
   };
   const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: text, iconSize: [0, 0] }), zIndexOffset: z, ...options }).addTo(marks);
   const homes = showSaved && !open ? [...new Set(saved.map(f => f.from))] : open ? [...new Set([open.trip.from, open.trip.home ?? open.trip.from])] : state.from;
@@ -1749,7 +1807,7 @@ function drawMap() {
   const activeFares = [], overFares = [], openBoxes = [];
   for (const f of fares) {
     if (open?.trip.to === f.to) {
-      const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`, point = map.latLngToLayerPoint([f.lat, f.lng]);
+      const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`, point = project(f);
       const pinBox = boxOf(point, 26, 26);
       const labelBox = boxOf({ x: point.x, y: point.y + 30 }, full.length * 8 + 26 + 18 * airlinesOf(f).length, 34);
       taken.push(pinBox, labelBox);
@@ -1762,58 +1820,78 @@ function drawMap() {
     } else if (!showSaved && !within(f)) overFares.push(f);
     else activeFares.push(f);
   }
-  const clusters = [];
+  // Spatial hash grid for amortized O(1) overlap checks against existing clusters.
+  const CELL_X = 160, CELL_Y = 48;
+  const grid = new Map(), clusters = new Set();
   const labelFor = c => {
-    const f = c.fares[0], price = money(f.price, f.currency, true);
+    const f = c.minFare, price = money(f.price, f.currency, true);
     if (c.fares.length > 1) return `${c.fares.length} · ${price}+`;
     return c.full && named ? `${cityOf(f.to)} ${price}` : price;
   };
-  const airlinesFor = c => [...new Set(c.fares.flatMap(airlinesOf))];
   const sizeFor = c => {
     const s = labelFor(c);
-    return [s.length * 7.6 + 20 + 18 * airlinesFor(c).length, 30];
+    return [s.length * 7.6 + 20 + 18 * c.airlines.size, 30];
   };
   const boxFor = c => { const [w, h] = sizeFor(c); return boxOf(c.point, w + 4, h + 4); };
+  const cellRange = b => [Math.floor(b[0] / CELL_X), Math.floor(b[2] / CELL_X), Math.floor(b[1] / CELL_Y), Math.floor(b[3] / CELL_Y)];
+  const insert = c => {
+    const b = boxFor(c); c.box = b;
+    const [x0, x1, y0, y1] = cellRange(b);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const k = `${x},${y}`;
+      let bucket = grid.get(k);
+      if (!bucket) { bucket = new Set(); grid.set(k, bucket); }
+      bucket.add(c);
+    }
+    clusters.add(c);
+  };
+  const remove = c => {
+    if (c.box) {
+      const [x0, x1, y0, y1] = cellRange(c.box);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) grid.get(`${x},${y}`)?.delete(c);
+    }
+    clusters.delete(c);
+  };
+  const findHit = (box, skip) => {
+    const [x0, x1, y0, y1] = cellRange(box);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const bucket = grid.get(`${x},${y}`);
+      if (!bucket) continue;
+      for (const c of bucket) if (c !== skip && hits(box, c.box)) return c;
+    }
+    return null;
+  };
+  const mergeInto = (target, other) => {
+    remove(target);
+    remove(other);
+    target.fares.push(...other.fares);
+    if (other.minFare.price < target.minFare.price) target.minFare = other.minFare;
+    for (const a of other.airlines) target.airlines.add(a);
+    target.sumX += other.sumX;
+    target.sumY += other.sumY;
+    target.point = L.point(target.sumX / target.fares.length, target.sumY / target.fares.length);
+    target.full = false;
+    insert(target);
+  };
   for (const f of activeFares) {
-    const point = map.latLngToLayerPoint([f.lat, f.lng]);
+    const point = project(f);
     if (openBoxes.some(b => hits(boxOf(point, 24, 24), b))) continue;
-    const item = { fares: [f], point, full: named };
+    const item = { fares: [f], minFare: f, airlines: new Set(airlinesOf(f)), sumX: point.x, sumY: point.y, point, full: named, box: null };
     const [fw, fh] = sizeFor(item);
     if (taken.some(b => hits(boxOf(point, fw + 4, fh + 4), b))) item.full = false;
-    const hit = clusters.find(c => hits(boxFor(c), boxFor(item)));
+    item.box = boxFor(item);
+    const hit = findHit(item.box, null);
     if (hit) {
-      hit.fares.push(f);
-      hit.fares.sort((a, b) => a.price - b.price);
-      hit.full = false;
-      hit.point = L.point(
-        hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).x, 0) / hit.fares.length,
-        hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).y, 0) / hit.fares.length
-      );
-      // Merge transitively if the wider cluster now touches another cluster.
-      let merged = true;
-      while (merged) {
-        merged = false;
-        for (let i = clusters.length - 1; i >= 0; i--) {
-          const other = clusters[i];
-          if (other === hit || !hits(boxFor(hit), boxFor(other))) continue;
-          hit.fares.push(...other.fares);
-          hit.fares.sort((a, b) => a.price - b.price);
-          hit.full = false;
-          hit.point = L.point(
-            hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).x, 0) / hit.fares.length,
-            hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).y, 0) / hit.fares.length
-          );
-          clusters.splice(i, 1);
-          merged = true;
-        }
-      }
+      mergeInto(hit, item);
+      let other;
+      while ((other = findHit(hit.box, hit))) mergeInto(hit, other);
     } else {
-      clusters.push(item);
+      insert(item);
     }
   }
   for (const c of clusters) {
-    if (openBoxes.some(b => hits(boxFor(c), b))) continue;
-    const f = c.fares[0], [w, h] = sizeFor(c);
+    if (openBoxes.some(b => hits(c.box, b))) continue;
+    const f = c.minFare, [w, h] = sizeFor(c);
     taken.push(boxOf(c.point, w, h));
     if (c.fares.length === 1) {
       const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`, text = labelFor(c);
@@ -1824,7 +1902,7 @@ function drawMap() {
       icons.set(f.to, marker);
     } else {
       const latlng = map.layerPointToLatLng(c.point);
-      const airTiles = el('span', { className: 'tiles', 'aria-hidden': 'true' }, ...airlinesFor(c).map(a => el('i', { className: 'tile ' + a }, TILE[a])));
+      const airTiles = el('span', { className: 'tiles', 'aria-hidden': 'true' }, ...[...c.airlines].map(a => el('i', { className: 'tile ' + a }, TILE[a])));
       const text = labelFor(c), price = money(f.price, f.currency, true);
       const marker = add(latlng.lat, latlng.lng, 'cluster', el('b', { className: scale ? scale.tone(f.price) : '' }, airTiles, el('em', {}, text)), 700, { alt: t('clusterAria', { n: c.fares.length, p: price }), title: t('clusterTitle', { n: c.fares.length }) });
       marker.getElement()?.setAttribute('aria-label', t('clusterAria', { n: c.fares.length, p: price }));
@@ -1832,7 +1910,7 @@ function drawMap() {
     }
   }
   for (const f of overFares) {
-    const point = map.latLngToLayerPoint([f.lat, f.lng]);
+    const point = project(f);
     if (!free(point, 18, 18)) continue;
     const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
     const marker = add(f.lat, f.lng, 'over dot', el('b', {}, tiles(f), el('em', {}, price)), -500, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
@@ -1864,11 +1942,11 @@ function showRoute() {
   const f = open?.trip ?? icons.get(hovered)?.fare, a = f && airports.get(f.from), home = f && mixed(f) && airports.get(f.home);
   if (!open || !a) flight = null;
   if (!a) return;
-  const legs = [curve(a, f), ...(home ? [curve(f, home, true)] : [])].map((path, i) => {
+  const legs = [curve(a, f), ...(home ? [curve(f, home, true)] : [])].map(({ path, projected }) => {
     const line = (color, weight, opacity) => L.polyline(path, { color, weight, opacity, interactive: false, noClip: true, smoothFactor: 0 }).addTo(lines);
     line('#fff', 8, 0.9);
     if (open) line('#4a3fd1', 3, 0.3);                       // the way ahead, faint until the plane has flown it
-    return { path, line: line('#4a3fd1', 4.5, 1) };
+    return { path, projected, line: line('#4a3fd1', 4.5, 1) };
   });
   if (!open) return;
   const key = [f.from, f.to, f.home].join(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1892,8 +1970,9 @@ function moveTo(mine) {
     const node = leg.line.getElement();
     if (node) { node.setAttribute('pathLength', 1); node.style.strokeDasharray = `${p} 2`; node.style.visibility = p ? '' : 'hidden'; }
     if (mine.plane && (i === 0 || x > 0) && x < 1) {
-      const last = leg.path.length - 1, at = Math.min(last - 1, Math.floor(p * last)), part = p * last - at, [u, v] = [leg.path[at], leg.path[at + 1]].map(q => map.project(q, 8));
-      mine.plane.setLatLng(map.unproject(u.add(v.subtract(u).multiplyBy(part)), 8));
+      const last = leg.projected.length - 1, at = Math.min(last - 1, Math.floor(p * last)), part = p * last - at;
+      const u = leg.projected[at], v = leg.projected[at + 1];
+      mine.plane.setLatLng(map.unproject(L.point(u.x + (v.x - u.x) * part, u.y + (v.y - u.y) * part), 8));
       const icon = mine.plane.getElement()?.firstChild;
       if (icon) { icon.style.rotate = Math.atan2(v.y - u.y, v.x - u.x) + 'rad'; icon.style.scale = 0.75 + 0.45 * Math.sin(Math.PI * p); icon.style.opacity = Math.min(1, x * 12, (1 - x) * 12); }
     }
@@ -1901,14 +1980,15 @@ function moveTo(mine) {
   });
   if (mine.plane && mine.landed >= mine.legs.length) { mine.plane.remove(); mine.plane = null; }
 }
-/** A gently bowed line between two points, in even steps. It bows up, or down for the way home. */
+/** A gently bowed line between two points, keeping pre-projected zoom-8 points for zero-alloc animation frames. */
 function curve(a, b, down) {
   const p = map.project([a.lat, a.lng], 8), q = map.project([b.lat, b.lng], 8), d = q.subtract(p), side = (d.x >= 0 ? 1 : -1) * (down ? -1 : 1) * 0.17;
   const mid = p.add(q).divideBy(2).add(L.point(d.y * side, -d.x * side));
-  return Array.from({ length: 65 }, (_, i) => {
+  const projected = Array.from({ length: 65 }, (_, i) => {
     const s = i / 64, r = 1 - s;
-    return map.unproject(L.point(r * r * p.x + 2 * r * s * mid.x + s * s * q.x, r * r * p.y + 2 * r * s * mid.y + s * s * q.y), 8);
+    return L.point(r * r * p.x + 2 * r * s * mid.x + s * s * q.x, r * r * p.y + 2 * r * s * mid.y + s * s * q.y);
   });
+  return { projected, path: projected.map(pt => map.unproject(pt, 8)) };
 }
 /** Shows all the given points in the part of the map the panel leaves free. */
 function frame(points, maxZoom, still = false) {
@@ -1938,6 +2018,7 @@ addEventListener('popstate', () => {
 let searchOpener = null;
 function searchBackdrops() { return [$('mini'), $('panel'), document.querySelector('.mapWrap'), $('viewSwitch'), $('cookies'), $('offer')].filter(Boolean); }
 function updateToCount() {
+  syncFilterState();
   const box = $('toCount'), text = $('q').value.trim();
   const show = phone.matches && document.body.classList.contains('searching') && !!text && status === 'ready' && places.length > 0;
   box.hidden = !show;
@@ -2031,7 +2112,13 @@ const fit = (still = false) => { frame([...state.from.map(c => airports.get(c)).
 /* ---------- Extras ---------- */
 let toastTimer;
 function toast(text) { $('toast').textContent = text; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500); }
-function syncUrl() { history.replaceState(null, '', toLink()); }
+let renderRaf = 0, urlTimer = 0;
+function rafRender() {
+  if (renderRaf) return;
+  renderRaf = requestAnimationFrame(() => { renderRaf = 0; render(); });
+}
+function syncUrl() { clearTimeout(urlTimer); urlTimer = 0; history.replaceState(null, '', toLink()); }
+function syncUrlSoon() { clearTimeout(urlTimer); urlTimer = setTimeout(syncUrl, 200); }
 function downloadCsv() {
   const cell = v => `"${String(v ?? '').replace(/^[=+@\t\r-]/, "'$&").replace(/"/g, '""')}"`;   // a leading = would run as a formula in Excel
   const trips = showSaved ? saved : visible().map(p => p.fares[0]);
@@ -2100,8 +2187,8 @@ $('currency').addEventListener('change', e => { state.currency = e.target.value;
 document.querySelectorAll('.open').forEach(b => b.addEventListener('click', () => openPop(b.dataset.pop)));
 document.addEventListener('pointerdown', e => { if (!phone.matches && !e.target.closest('.seg')) openPop(null); });
 $('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); mapLanguage(); await start(); });
-$('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; syncUrl(); render(); });
-$('q').addEventListener('input', () => { summaries(); syncUrl(); render(); });
+$('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; syncUrlSoon(); rafRender(); });
+$('q').addEventListener('input', () => { summaries(); syncUrlSoon(); rafRender(); });
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter' && phone.matches && document.body.classList.contains('searching')) { e.preventDefault(); closeSearch(true); } });
 $('country').addEventListener('change', () => { syncUrl(); render(); });
 $('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss3-search', state); syncUrl(); render(); });
@@ -2127,6 +2214,7 @@ document.addEventListener('keydown', e => {
 });
 
 function useAirports(list) {
+  airportTermsCache.clear(); dateCache.clear(); monthCache.clear(); countryCache.clear();
   airports = new Map(list.map(x => {
     const a = { ...x, name: x.name.trim() };
     const slovak = SLOVAK_AIRPORTS[a.code];             // found by either name, in any language
