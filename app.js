@@ -39,7 +39,12 @@ const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], hom
 
 const params = new URLSearchParams(location.search);
 const state = clean({ ...defaults, ...(params.has('from') ? fromLink(params) : store.get('ss3-search', {})) });
-let lang = [params.get('lang'), store.get('ss2-lang'), ...(navigator.languages || []).map(l => l.slice(0, 2)), 'en'].find(l => l in TEXT);
+/** The language somebody picked, or got in a link. Without one it follows the place: the time zone where that is clear, otherwise the location. */
+const chosenLang = [params.get('lang'), store.get('ss2-lang')].find(l => l in TEXT);
+const ZONES = { Bratislava: 'sk', Prague: 'sk', Vienna: 'de', Berlin: 'de', Busingen: 'de', Zurich: 'de', Vaduz: 'de', London: 'en', Dublin: 'en' };
+const LANDS = { SK: 'sk', CZ: 'sk', AT: 'de', DE: 'de', CH: 'de', LI: 'de', GB: 'en', IE: 'en' };
+const zoneLang = ZONES[Intl.DateTimeFormat().resolvedOptions().timeZone?.split('/')[1]];
+let lang = [chosenLang, zoneLang, ...(navigator.languages || []).map(l => l.slice(0, 2)), 'en'].find(l => l in TEXT);
 let saved = store.get('ss2-saved', []);
 if (!Array.isArray(saved)) saved = [];
 
@@ -1610,7 +1615,9 @@ let locating = false;
 /** Asked once, on a first visit. A shared link or airports someone chose before are left alone. */
 const mayLocate = () => !store.get('ss7-located', false) && !!navigator.geolocation && state.from.join() === 'BTS'
   && (!params.has('from') || performance.getEntriesByType('navigation')[0]?.type === 'reload');
-/** Starts from the nearest airport. Without an answer it starts from Bratislava, and a late yes still counts until something is chosen. */
+let welcome = '';                                      // the airport chosen by location, until we have said so
+function greet() { if (welcome) toast(t('nearest', { x: cityOf(welcome) })); welcome = ''; }
+/** Starts from the nearest airport, in the language spoken there. Without an answer it starts from Bratislava, and a late yes still counts until something is chosen. */
 function locate() {
   return new Promise(go => {
     let late = false;
@@ -1619,12 +1626,15 @@ function locate() {
     navigator.geolocation.getCurrentPosition(({ coords }) => {
       const here = { lat: coords.latitude, lng: coords.longitude };
       const [km, near] = [...airports.values()].map(a => [kmBetween(here, a), a]).sort((a, b) => a[0] - b[0])[0] ?? [];
-      if (near && km < 500 && state.from.join() === 'BTS' && near.code !== 'BTS') {
-        state.from = [near.code]; chips(); summaries();
-        toast(t('nearest', { x: near.name }));
-        if (late && !open) search();
-      }
+      const found = near && km < 500, moved = found && state.from.join() === 'BTS' && near.code !== 'BTS';
+      const speak = found && !chosenLang && !zoneLang && !store.get('ss2-lang') && !open ? LANDS[near.country] : null, other = speak && speak !== lang;
+      if (moved) { state.from = [near.code]; welcome = near.code; chips(); summaries(); }
+      if (other) { lang = speak; mapLanguage(); }
       done();
+      if (!late) return;                               // start() goes on from here
+      if (other) return start();
+      greet();
+      if (moved && !open) search();
     }, done, { maximumAge: 36e5, timeout: 20000 });
   });
 }
@@ -1645,6 +1655,8 @@ async function start() {
   state.from = state.from.filter(c => airports.has(c));
   chips();
   if (mayLocate()) { locating = true; render(); await locate(); locating = false; }
+  if (lang !== mine) return start();
+  greet();
   await search();
 }
 // Photos and weather are an extra: without them the list still works.
