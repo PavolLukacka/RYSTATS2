@@ -27,7 +27,7 @@ Done:
 - `app.js`: without a language chosen by hand or in a link, the page follows the time zone (Slovakia and Czechia sk, German-speaking countries de, UK and Ireland en), then the browser language. Where the time zone is unclear, the country of the nearest airport decides once the location is allowed.
 - The domain did not move. Render includes two custom domains, both used by other projects of the owner, and a third costs $0.25 a month. So GitHub Pages stays the main page and socialstrats.onrender.com the backup.
 - The domain was removed and added again in the GitHub Pages settings, which restarted the certificate request.
-Checked: eight cases in Chrome on a local copy with a pretended time zone, browser language and position, among them a language chosen by hand and a late location answer. Right after re-adding the domain, https worked for www but not yet for the main address.
+Checked: eight cases in Chrome on a local copy with a pretended time zone, browser language and position, among them a language chosen by hand and a late location answer. After re-adding the domain GitHub had no certificate yet, for the main address or www. Test with `curl --resolve <name>:443:185.199.108.153`: a computer that remembers the old DNS records reaches the old Cloudflare setup, where https for www seems to work.
 Open: when https works for the main address, tick Enforce HTTPS in GitHub Pages, take `http://socialstrats.com` out of `PAGE_ORIGINS`, then switch on Google sign-in.
 
 ## 2026-12-29, Claude
