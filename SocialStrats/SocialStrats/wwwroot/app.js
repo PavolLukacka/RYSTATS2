@@ -1018,26 +1018,68 @@ function hover(to, fromMap = false) {
   if (to) set(to, true);
   showRoute();
 }
+let flight = null;        // the open trip's journey on the map: { key, start, time, legs, plane, landed }
+const PLANE = '<svg viewBox="0 0 24 24"><path d="M21 12c0-.8-.7-1.500-1.500-1.500H15L9.500 2h-2l2.700 8.500H5.500L3.800 8H2.200l1.100 4-1.100 4h1.600l1.700-2.500h4.700L7.500 22h2l5.500-8.500h4.500c.8 0 1.500-.7 1.500-1.500z"/></svg>';
 function showRoute() {
   if (!map) return;
   lines.clearLayers();
-  const f = open?.trip ?? icons.get(hovered)?.fare, a = f && airports.get(f.from);
+  const f = open?.trip ?? icons.get(hovered)?.fare, a = f && airports.get(f.from), home = f && mixed(f) && airports.get(f.home);
+  if (!open || !a) flight = null;
   if (!a) return;
-  const home = mixed(f) && airports.get(f.home);
-  for (const path of [arc(a, f), ...(home ? [arc(f, home)] : [])]) {
-    L.polyline(path, { color: '#fff', weight: 8, interactive: false }).addTo(lines);
-    L.polyline(path, { color: '#ff7a5c', weight: 4, interactive: false }).addTo(lines);
-  }
-  lines.eachLayer(l => { const p = l.getElement(); if (p && open) { p.setAttribute('pathLength', 1); p.classList.add('route'); } });
+  const legs = [curve(a, f), ...(home ? [curve(f, home, true)] : [])].map((path, i) => {
+    const line = (color, weight, opacity) => L.polyline(path, { color, weight, opacity, interactive: false, noClip: true, smoothFactor: 0 }).addTo(lines);
+    line('#fff', 8, 0.9);
+    if (open) line('#ff7a5c', 3, 0.3);                       // the way ahead, faint until the plane has flown it
+    return { path, line: paint(line('#ff7a5c', 4.5, 1), path, i) };
+  });
+  if (!open) return;
+  const key = [f.from, f.to, f.home].join(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const fresh = flight?.key !== key;
+  // It takes off once the map has finished zooming. Redrawing the map meanwhile does not start it over.
+  if (fresh) flight = { key, start: performance.now() + 380, time: calm ? 0 : Math.min(1900, 900 + f.km * 0.4), landed: calm ? 9 : 0 };
+  flight.legs = legs;
+  flight.plane = flight.landed >= legs.length ? null : L.marker(legs[0].path[0], { icon: L.divIcon({ className: 'plane', html: PLANE, iconSize: [0, 0] }), zIndexOffset: 1700, interactive: false, keyboard: false }).addTo(lines);
+  if (fresh && !calm) requestAnimationFrame(() => fly(flight)); else moveTo(flight);
 }
-/** The great circle between two points. */
-function arc(a, b) {
-  const r = Math.PI / 180, vec = p => [Math.cos(p.lat * r) * Math.cos(p.lng * r), Math.cos(p.lat * r) * Math.sin(p.lng * r), Math.sin(p.lat * r)];
-  const u = vec(a), v = vec(b), w = Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2]));
-  if (w < 1e-6) return [[a.lat, a.lng], [b.lat, b.lng]];
-  return Array.from({ length: 41 }, (_, i) => {
-    const s = Math.sin((1 - i / 40) * w) / Math.sin(w), e = Math.sin((i / 40) * w) / Math.sin(w), p = u.map((x, k) => s * x + e * v[k]);
-    return [Math.atan2(p[2], Math.hypot(p[0], p[1])) / r, Math.atan2(p[1], p[0]) / r];
+/** Colours a line from dusk at home to coral at the destination. */
+function paint(line, path, i) {
+  const node = line.getElement(), svg = node?.ownerSVGElement;
+  if (!svg) return line;
+  const [p, q] = [path[0], path.at(-1)].map(x => map.latLngToLayerPoint(x)), id = 'route' + i, colours = i ? ['#ff7a5c', '#4a3f96'] : ['#4a3f96', '#ff7a5c'];
+  svg.querySelector('#' + id)?.remove();
+  svg.insertAdjacentHTML('afterbegin', `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}"><stop stop-color="${colours[0]}"/><stop offset="1" stop-color="${colours[1]}"/></linearGradient>`);
+  node.setAttribute('stroke', `url(#${id})`);
+  return line;
+}
+function fly(mine) {
+  if (flight !== mine) return;
+  moveTo(mine);
+  if (mine.landed < mine.legs.length) requestAnimationFrame(() => fly(mine));
+}
+/** Puts the plane, and the line behind it, where they belong at this moment. */
+function moveTo(mine) {
+  const passed = Math.max(0, performance.now() - mine.start) / (mine.time || 1);
+  mine.legs.forEach((leg, i) => {
+    const x = mine.time ? Math.max(0, Math.min(1, passed - i * 1.15)) : 1, p = x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
+    const node = leg.line.getElement();
+    if (node) { node.setAttribute('pathLength', 1); node.style.strokeDasharray = `${p} 2`; node.style.visibility = p ? '' : 'hidden'; }
+    if (mine.plane && (i === 0 || x > 0) && x < 1) {
+      const last = leg.path.length - 1, at = Math.min(last - 1, Math.floor(p * last)), part = p * last - at, [u, v] = [leg.path[at], leg.path[at + 1]].map(q => map.project(q, 8));
+      mine.plane.setLatLng(map.unproject(u.add(v.subtract(u).multiplyBy(part)), 8));
+      const icon = mine.plane.getElement()?.firstChild;
+      if (icon) { icon.style.rotate = Math.atan2(v.y - u.y, v.x - u.x) + 'rad'; icon.style.scale = 0.75 + 0.45 * Math.sin(Math.PI * p); icon.style.opacity = Math.min(1, x * 12, (1 - x) * 12); }
+    }
+    if (x === 1 && mine.landed === i) { mine.landed = i + 1; if (!i) icons.get(open?.trip.to)?.getElement()?.classList.add('landed'); }
+  });
+  if (mine.plane && mine.landed >= mine.legs.length) { mine.plane.remove(); mine.plane = null; }
+}
+/** A gently bowed line between two points, in even steps. It bows up, or down for the way home. */
+function curve(a, b, down) {
+  const p = map.project([a.lat, a.lng], 8), q = map.project([b.lat, b.lng], 8), d = q.subtract(p), side = (d.x >= 0 ? 1 : -1) * (down ? -1 : 1) * 0.17;
+  const mid = p.add(q).divideBy(2).add(L.point(d.y * side, -d.x * side));
+  return Array.from({ length: 65 }, (_, i) => {
+    const s = i / 64, r = 1 - s;
+    return map.unproject(L.point(r * r * p.x + 2 * r * s * mid.x + s * s * q.x, r * r * p.y + 2 * r * s * mid.y + s * s * q.y), 8);
   });
 }
 /** Shows all the given points in the part of the map the panel leaves free. */
