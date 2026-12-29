@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Written by tools/pages.py from index.html. Change that one. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/ https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/ https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/ https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://tiles.openfreemap.org; connect-src 'self' https://socialstrats-api.onrender.com https://tiles.openfreemap.org https://accounts.google.com/gsi/ https://www.googleapis.com; worker-src blob:; child-src blob:; frame-src https://accounts.google.com/gsi/; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/ https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/ https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/ https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://tiles.openfreemap.org; connect-src 'self' https://socialstrats-api.onrender.com https://tiles.openfreemap.org https://accounts.google.com/gsi/ https://www.googleapis.com; worker-src 'self' blob:; manifest-src 'self'; child-src blob:; frame-src https://accounts.google.com/gsi/; base-uri 'self'; form-action 'none'">
 <base href="../">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mapa letov: lacné letenky Ryanair a Wizz Air | SocialStrats</title>
@@ -28,12 +28,13 @@
 <link rel="icon" href="favicon.ico?2" sizes="32x32">
 <link rel="icon" href="logo.svg?2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?2">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap" media="print">
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preload" href="places.json" as="fetch" crossorigin>
-<link rel="stylesheet" href="app.css?9fa416b">
+<link rel="stylesheet" href="app.css?768d155">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://socialstrats.com/#org","name":"SocialStrats","url":"https://socialstrats.com/","logo":"https://socialstrats.com/android-chrome-512x512.png"},{"@type":"WebSite","@id":"https://socialstrats.com/#site","name":"SocialStrats","url":"https://socialstrats.com/","publisher":{"@id":"https://socialstrats.com/#org"},"inLanguage":["en","sk","de"]},{"@type":"WebApplication","name":"SocialStrats","url":"https://socialstrats.com/","applicationCategory":"TravelApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"publisher":{"@id":"https://socialstrats.com/#org"}}]}</script>
 </head>
 <body class="atTop">
@@ -77,6 +78,7 @@
       </div>
       <div class="savedHead" id="savedHead" hidden><h2 id="savedTitle"></h2><span class="savedCount" id="savedCount"></span></div>
       <div class="savedNotice" id="savedNotice" hidden></div>
+      <div class="installTip" id="installTip" hidden><span data-t="installText"></span><button type="button" class="button" id="installNow" data-t="install"></button><button type="button" class="link" id="installLater" data-t="installLater"></button></div>
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
       <section class="guide foot">
@@ -89,7 +91,7 @@
         <p id="cityPages"><a href="lacne-letenky-z-bratislavy/">Lacné letenky z Bratislavy</a> <a href="lacne-letenky-z-viedne/">Lacné letenky z Viedne</a> <a href="lacne-letenky-z-budapesti/">Lacné letenky z Budapešti</a></p>
         <p id="langPages"><a href="./" lang="en">English</a> <a href="mapa-letov/" lang="sk">Slovenčina</a> <a href="flugkarte/" lang="de">Deutsch</a></p>
       </section>
-      <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <a href="terms.html" id="termsLink" data-t="terms" hidden></a> <button type="button" class="link" id="helloAgain" data-t="helloAgain"></button> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
+      <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <a href="terms.html" id="termsLink" data-t="terms" hidden></a> <button type="button" class="link" id="install" data-t="install" hidden></button> <button type="button" class="link" id="helloAgain" data-t="helloAgain"></button> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
       <div class="compareBar" id="compareBar" hidden></div>
       <div class="progress" id="progress" role="status" hidden></div>
     </div>
@@ -111,9 +113,9 @@
 <section class="offer" id="offer" role="status" hidden></section>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="i18n.js?9fa416b"></script>
-<script src="mapstyle.js?9fa416b"></script>
-<script src="app.js?9fa416b"></script>
-<script src="account.js?9fa416b"></script>
+<script src="i18n.js?768d155"></script>
+<script src="mapstyle.js?768d155"></script>
+<script src="app.js?768d155"></script>
+<script src="account.js?768d155"></script>
 </body>
 </html>

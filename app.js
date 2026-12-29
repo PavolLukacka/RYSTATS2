@@ -1057,7 +1057,7 @@ function render(newResults = false) {
   } else if (status === 'busy' && guest()) {
     list.replaceChildren(loginCard('guestLimit', search));
   } else if (status !== 'ready') {
-    list.replaceChildren(note('failed', status === 'failed' ? 'failedHint' : status, 'retry', start));
+    list.replaceChildren(note('failed', !navigator.onLine ? 'offline' : status === 'failed' ? 'failedHint' : status, 'retry', start));
   } else if (!places.length) {
     list.replaceChildren(activeTimes().length ? note('none', 'noneTimes', 'resetTimes', () => { TIMES.forEach(k => (state[k] = null)); timePop(); search(); }) : note('none', 'noneHint'));
   } else if (tips != null && visible().length) {
@@ -2146,7 +2146,7 @@ const fit = (still = false) => { frame([...state.from.map(c => airports.get(c)).
 
 /* ---------- Extras ---------- */
 let toastTimer;
-function toast(text) { $('toast').textContent = text; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500); }
+function toast(text, time = 3500) { $('toast').textContent = text; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), time); }
 let renderRaf = 0, urlTimer = 0;
 function rafRender() {
   if (renderRaf) return;
@@ -2314,6 +2314,39 @@ function openHello(then = () => {}) {
   box.showModal();
 }
 $('helloAgain').addEventListener('click', () => openHello());
+
+/* ---------- Installed on a phone or a computer ---------- */
+const asApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installer = null;      // the browser's own install window, once it offers one
+function offerInstall() {
+  $('install').hidden = false;
+  $('installTip').hidden = !phone.matches || newcomer || !!store.get('ss10-install');      // someone new first looks around
+}
+async function install() {
+  store.set('ss10-install', 1); $('installTip').hidden = true;
+  if (!installer) return toast(t('installIos'), 9000);
+  const mine = installer; installer = null;            // it works only once
+  mine.prompt();
+  $('install').hidden = (await mine.userChoice).outcome === 'accepted';
+}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; offerInstall(); });
+addEventListener('appinstalled', () => { $('install').hidden = $('installTip').hidden = true; toast(t('installed')); });
+if (iPhone && !asApp && !/FBAN|FBAV|Instagram/.test(navigator.userAgent)) offerInstall();
+$('install').addEventListener('click', install); $('installNow').addEventListener('click', install);
+$('installLater').addEventListener('click', () => { store.set('ss10-install', 1); $('installTip').hidden = true; });
+navigator.serviceWorker?.register(new URL('sw.js', document.baseURI)).catch(() => {});
+
+/** An installed app can stay open for days. When someone comes back to it, it takes the newest version of the website. */
+let leftAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { leftAt = Date.now(); return; }
+  if (!leftAt || Date.now() - leftAt < 15 * 60e3) return;
+  const mine = document.querySelector('script[src*="app.js?"]')?.getAttribute('src');
+  const page = mine && await fetch(new URL(document.baseURI).pathname, { cache: 'no-store' }).then(x => (x.ok ? x.text() : ''), () => '');
+  const busy = document.hidden || open || document.querySelector('dialog[open]') || document.body.classList.contains('searching') || document.activeElement?.matches('input, select');
+  if (page?.includes('app.js?') && !page.includes(mine) && !busy) location.reload();       // the search is in the address, so it stays
+});
 async function start() {
   labels(); status = 'loading'; progress = null; render();
   const key = 'ss5-airports-' + lang, kept = store.get(key, null), mine = lang;
