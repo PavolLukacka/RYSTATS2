@@ -29,7 +29,9 @@ Done:
 - `app.js`: `services` with `PARTNERS` (empty, so plain links without commission), `openPremium`, `openMeet`, `yearBox`. `account.js`: `afterPaying`.
 Checked: `tools/security/premium.py` with a stand-in for Stripe and `pentest.py`, 0 failed on a local copy. Page in Chrome, wide and 390, 375, 360, 320 px, sk, en, de, with real Ryanair prices. Real Booking.com, GetYourGuide and three Airalo pages opened with the right city or country.
 Not checked: real Stripe, Wizz Air in the Premium functions, the other Airalo addresses.
-Open: not published and not pushed. Steps for the user are in `docs/nasadenie.md`. Before selling: seller details, terms, withdrawal, and a page host that allows selling.
+Published 2026-12-29 21:22 from add3ccd: both repositories, socialstrats.com, backup page, price server. Checked live: services show, Premium stays hidden, premium addresses answer 401.
+Stripe: the user has an account. Its test sandbox holds the product SocialStrats Premium with an example price of 2.99 EUR a month. The user still has to verify the business, choose the real price and enter the keys on Render.
+Open: the https certificate is still missing, and sign-in and so Premium wait for it. Steps for the user are in `docs/nasadenie.md`. Before selling: seller details, terms, withdrawal, and a page host that allows selling.
 
 ## 2026-12-29, Codex
 Asked: gather critical reviews and let the user choose fixes and add per-card notes.
