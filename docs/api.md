@@ -17,6 +17,15 @@ Limit je 600 požiadaviek za minútu na jedno pripojenie. Keď je zapnuté prihl
 
 Všetky okrem `airports` berú aj `airlines` (`FR` je Ryanair, `W6` je Wizz Air, bez neho obe). `/api/fares` vracia len Ryanair.
 
+Len s Premium (bez prihlásenia 401, bez zaplatenia 402), najviac jeden mesiac naraz:
+
+| Endpoint | Parametre |
+|---|---|
+| `GET /api/premium/meet` | rovnaké ako `/api/fares` a `friend` (letisko kamaráta). Najviac 8 miest, kde obaja pristanú aj odletia v ten istý deň |
+| `GET /api/premium/year` | rovnaké ako `/api/fares` a `to`. Najlacnejšia cesta v danom období |
+
+Platby: `GET /api/premium` (ponuka, cena, či je zapnuté), `POST /api/premium/checkout` a `/portal` (vrátia adresu stránky Stripe), `POST /api/premium/confirm` (`session` z návratovej adresy).
+
 `GET /api/awake` len odpovie `yes`. Stránka ním zisťuje, či je server hore.
 
 ## Ako dlho si server pamätá odpovede

@@ -19,6 +19,8 @@ Vyberiete letisko, obdobie a dĺžku pobytu a na jednej mape uvidíte všetky mi
 - **Moje plány**: uložené cesty s poznámkou a ďalšími výdavkami, porovnanie až troch ciest a kontrola, či cena klesla alebo stúpla.
 - **Víkendy** od piatka do nedele jedným stlačením, aj len s letmi po 15:00.
 - **Dobrá cena?** Pri ceste vidno, či je cena nižšia než zvyčajne na tej trase v danom mesiaci.
+- **Ubytovanie a služby** pri vybranej ceste: odkazy s vyplneným mestom a dátumami.
+- **Premium** (zatiaľ vypnuté): stretnutie s kamarátom z iného letiska a najlacnejšia cesta v každom z 12 mesiacov. Platí sa cez Stripe.
 - **Angličtina, slovenčina, nemčina**, 8 mien, export do CSV, zdieľanie odkazom.
 
 ## Spustenie na počítači

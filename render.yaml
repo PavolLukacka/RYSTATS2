@@ -41,6 +41,11 @@ services:
         value: ""
       - key: SESSION_KEY
         generateValue: true
+      # Premium. Typed in on Render only. Without them nothing is sold.
+      - key: STRIPE_KEY
+        sync: false
+      - key: STRIPE_PRICE
+        sync: false
       - key: BEHIND_PROXY
         value: "true"
       - key: PAGE_ORIGINS

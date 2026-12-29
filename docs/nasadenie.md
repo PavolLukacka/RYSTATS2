@@ -25,13 +25,28 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 | `BEHIND_PROXY` | `true` na Renderi, aby limit platil pre skutočného návštevníka |
 | `PAGE_ORIGINS` | Adresy stránok, ktoré smú čítať ceny, oddelené čiarkou |
 | `GOOGLE_ID` | Verejné ID prihlásenia cez Google. Prázdne znamená, že prihlásenie je vypnuté a nič nie je zamknuté |
-| `SESSION_KEY` | Tajný kľúč na podpis preukazov, aspoň 32 náhodných znakov. Je len na Renderi, nikdy v gite |
+| `SESSION_KEY` | Tajný kľúč na podpis preukazov, aspoň 32 náhodných znakov. Je len na Renderi, nikdy v gite. Po spustení Premium ho nemeňte, inak predplatné stratí väzbu na účty |
+| `STRIPE_KEY` | Obmedzený kľúč (restricted key) zo Stripe. Je len na Renderi, nikdy v gite. Prázdny znamená, že Premium sa nepredáva |
+| `STRIPE_PRICE` | ID ceny predplatného v Stripe (`price_...`) |
 
 ## Zapnutie prihlásenia
 
 1. V Google Cloud vytvorte OAuth Client ID typu Web application s adresami `https://socialstrats.com`, `https://www.socialstrats.com` a `https://socialstrats.onrender.com`. Pre ukladanie ciest zapnite aj Google Drive API.
 2. Na Renderi nastavte `GOOGLE_ID` a `SESSION_KEY` a nasaďte server.
 3. Až potom vyplňte `GOOGLE_ID` vo `wwwroot/app.js` a zverejnite stránku.
+
+## Zapnutie Premium
+
+Najprv musí fungovať `https` a prihlásenie, lebo predplatné patrí k účtu.
+
+1. V Stripe vytvorte produkt s opakovanou cenou a v nastaveniach zapnite Customer Portal so zrušením predplatného.
+2. Vytvorte restricted key s právami: Checkout Sessions zápis, Customer Portal zápis, Subscriptions čítanie, Prices čítanie. Nič iné.
+3. Na Renderi zadajte `STRIPE_KEY` a `STRIPE_PRICE`. Začnite v testovacom režime a kúpte si Premium testovacou kartou zo stránok Stripe.
+4. Pred ostrým predajom doplňte údaje predajcu, obchodné podmienky a odstúpenie od zmluvy, a presuňte stránku z GitHub Pages, ktoré nie sú určené na predaj.
+
+## Partnerské odkazy
+
+Ubytovanie a služby pri ceste sú zatiaľ obyčajné odkazy bez provízie. Po schválení v partnerskom programe vložte jeho odkaz do `PARTNERS` vo `wwwroot/app.js`, s `{url}` na mieste cieľovej adresy. Odkazy sa potom samy označia ako reklama. Zároveň upravte prvú vetu v `privacy.html`, ktorá hovorí, že stránka reklamu nemá.
 
 ## Obmedzenia bezplatného plánu
 

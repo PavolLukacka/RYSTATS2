@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Caching.Memory;
 using static Ryanair;
 
+/// <summary>Two people from different airports who land and leave on the same days.</summary>
+record Meeting(Fare Mine, Fare Theirs);
 record WizzStart(Fare[] Fares, string[] Places, bool Complete);
 
 /// <summary>Puts the airlines together: one airport list, one calendar, and trips that may mix airports and airlines.</summary>
@@ -201,6 +203,56 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
             var airports = await AirportsAsync(lang, ct);
             if (!airports.TryGetValue(place, out var there)) throw new BadInput("Nobody flies there.");
             return await PairAsync([.. from o in origins from h in origins select (o, h)], there, airports, q, ct);
+        }))!;
+    }
+
+    /// <summary>The cheapest ordinary return to one place with either airline or both.</summary>
+    public async Task<Fare?> CheapestAsync(string from, string place, FareQuery q, string? lang, CancellationToken ct)
+    {
+        if (from == place) return null;
+        var airports = await AirportsAsync(lang, ct);
+        return (await PairAsync([(from, place)], airports[place], airports, q with { Return = true }, ct, sameHome: true)).FirstOrDefault();
+    }
+
+    /// <summary>Places that two airports share, with the cheapest days on which both people can go and both can return.</summary>
+    public async Task<List<Meeting>> MeetAsync(string mine, string theirs, FareQuery q, string? lang, CancellationToken ct)
+    {
+        const int most = 8;                              // each place takes several requests, so only the most promising ones are looked at
+        if (mine == theirs) throw new BadInput("Pick two different airports.");
+        q = q with { Return = true, Out = LegTimes.Any, Back = LegTimes.Any };
+        return (await cache.SharedAsync($"meet:{mine}:{theirs}:{lang}:{q}", ct, async (entry, ct) =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
+            var airports = await AirportsAsync(lang, ct);
+            var (a, b) = (await LeastAsync(mine), await LeastAsync(theirs));
+            var places = a.Keys.Intersect(b.Keys).Where(p => p != mine && p != theirs).OrderBy(p => a[p] + b[p]).Take(most);
+            var found = await Task.WhenAll(places.Select(async place =>
+            {
+                var parts = await Task.WhenAll(
+                    OptionsAsync(mine, place, false, q.Start, q.End, q.OutDays, q.Out, q, ct), OptionsAsync(theirs, place, false, q.Start, q.End, q.OutDays, q.Out, q, ct),
+                    OptionsAsync(place, mine, true, q.Start, q.BackBy, q.BackDays, q.Back, q, ct), OptionsAsync(place, theirs, true, q.Start, q.BackBy, q.BackDays, q.Back, q, ct));
+                var days = parts.Select(p => p.Where(o => o.Fare != null).GroupBy(o => o.Number).ToDictionary(g => g.Key, g => g.MinBy(o => o.Fare!.Price)!.Fare!)).ToArray();
+                var best = (from day in days[0].Keys.Intersect(days[1].Keys)
+                            from nights in Enumerable.Range(q.NightsMin, q.NightsMax - q.NightsMin + 1)
+                            where days[2].ContainsKey(day + nights) && days[3].ContainsKey(day + nights)
+                            let trip = (Go: days[0][day], Come: days[1][day], Back: days[2][day + nights], Leave: days[3][day + nights])
+                            where string.CompareOrdinal(trip.Back.Departs, trip.Go.Arrives) > 0 && string.CompareOrdinal(trip.Leave.Departs, trip.Come.Arrives) > 0
+                            orderby trip.Go.Price + trip.Come.Price + trip.Back.Price + trip.Leave.Price, day
+                            select trip).FirstOrDefault();
+                return best.Go == null ? null : new Meeting(MakeFare(best.Go, best.Back, airports[mine], airports[place], airports[mine], q.Currency),
+                    MakeFare(best.Come, best.Leave, airports[theirs], airports[place], airports[theirs], q.Currency));
+            }));
+            return found.OfType<Meeting>().OrderBy(m => m.Mine.Price + m.Theirs.Price).ToList();
+
+            async Task<Dictionary<string, decimal>> LeastAsync(string from)
+            {
+                var asked = new List<Task<List<Fare>>>();
+                if (q.Airlines.Contains("FR") && airports[from].Airlines.Contains("FR")) asked.Add(ryanair.FaresAsync(from, q, lang, ct));
+                if (q.Airlines.Contains("W6") && airports[from].Airlines.Contains("W6")) asked.Add(WizzAsync());
+                return (await TogetherAsync(asked)).GroupBy(f => f.To).ToDictionary(g => g.Key, g => g.Min(f => f.Price));
+
+                async Task<List<Fare>> WizzAsync() => [.. (await WizzStartAsync(from, q, lang, ct)).Fares];
+            }
         }))!;
     }
 

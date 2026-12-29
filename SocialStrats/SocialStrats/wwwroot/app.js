@@ -763,7 +763,7 @@ function render(newResults = false) {
   $('budget').classList.toggle('short', tips != null);
   const known = THEMES.filter(x => places.some(p => facts[p.key]?.themes.includes(x)));
   const at = [...$('themes').children].indexOf(document.activeElement);
-  $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend),
+  $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend), ...(hasExtras() ? [choice(t('meetTitle'), false, () => needPremium(openMeet))] : []),
     ...known.map(x => choice(t(x), theme === x, () => { theme = theme === x ? '' : x; if (tips != null) tips = 0; render(); }))] : []));
   $('themes').children[at]?.focus({ preventScroll: true });
   const list = $('list'), field = document.activeElement?.dataset?.plan;
@@ -898,6 +898,146 @@ function openCompare() {
       ].filter(Boolean)))),
     el('button', { type: 'button', className: 'button', onclick: () => box.close() }, t('close')));
   if (!box.open) box.showModal();
+}
+
+/* ---------- Stays and services ---------- */
+/**
+ * Links to other companies. To earn a commission, put the link from their partner programme here, with {url} where the page
+ * address goes, for example 'https://partner.example/click?id=123&to={url}'. Links with a partner are then labelled as adverts.
+ */
+const PARTNERS = { stay: '', todo: '', data: '' };
+/** Cities whose airport has a different name. Everywhere else the airport is named after the city. */
+const CITY = { AMM: 'Amman', GRO: 'Girona', REU: 'Reus', MLH: 'Basel', BFS: 'Belfast', BER: 'Berlin', BZR: 'Beziers', FRL: 'Forli', CRL: 'Brussels', BBU: 'Bucharest', OTP: 'Bucharest', SPX: 'Cairo', CDT: 'Castellon de la Plana', CIY: 'Comiso', NRN: 'Dusseldorf', EMA: 'Nottingham', FSC: 'Figari', HHN: 'Frankfurt', PIK: 'Glasgow', GOT: 'Gothenburg', HER: 'Heraklion', XRY: 'Jerez de la Frontera', FKB: 'Baden-Baden', KSF: 'Kassel', RVN: 'Rovaniemi', LBA: 'Leeds', LGW: 'London', LTN: 'London', STN: 'London', FNC: 'Funchal', BGY: 'Milan', MXP: 'Milan', RMU: 'Murcia', NQY: 'Newquay', SZY: 'Olsztyn', TRF: 'Oslo', BVA: 'Paris', ORY: 'Paris', XCR: 'Chalons-en-Champagne', TAT: 'Poprad', PVK: 'Preveza', CIA: 'Rome', FCO: 'Rome', QSR: 'Salerno', ARN: 'Stockholm', NYO: 'Stockholm', VST: 'Stockholm', TFN: 'Tenerife', TFS: 'Tenerife', TUF: 'Tours', TPS: 'Trapani', VXO: 'Vaxjo', VCE: 'Venice', TSF: 'Venice', VIT: 'Vitoria-Gasteiz', WAW: 'Warsaw', WMI: 'Warsaw', RDO: 'Radom' };
+/** Outside the EU roaming can be dear, so a data plan is worth a mention there. */
+const DATA = { GB: 'united-kingdom', CH: 'switzerland', TR: 'turkey', EG: 'egypt', MA: 'morocco', IL: 'israel', JO: 'jordan', AE: 'united-arab-emirates', SA: 'saudi-arabia', AL: 'albania', RS: 'serbia', ME: 'montenegro', BA: 'bosnia-and-herzegovina', GE: 'georgia', AM: 'armenia', AZ: 'azerbaijan' };
+function services(f) {
+  const city = CITY[f.to] ?? f.city, land = new Intl.DisplayNames('en', { type: 'region' }).of(f.country);
+  // After a landing in the small hours you need the room from the evening before.
+  const landed = f.out.arrives.slice(0, 10), first = clock(f.out.arrives) < '05:00' ? addDays(landed, -1) : landed, last = f.back?.departs.slice(0, 10);
+  const stay = new URLSearchParams({ ss: `${city}, ${land}`, ...(last > first ? { checkin: first, checkout: last } : {}), group_adults: 1, no_rooms: 1, lang });
+  const todo = new URLSearchParams({ q: city, date_from: landed, ...(last ? { date_to: last } : {}) });
+  const link = (key, url, icon) => {
+    const partner = PARTNERS[key], a = el('a', { href: partner ? partner.replace('{url}', encodeURIComponent(url)) : url, target: '_blank', rel: partner ? 'sponsored noopener' : 'noopener' });
+    a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`;
+    a.append(el('span', {}, el('b', {}, t('svc_' + key)), el('small', {}, t('svc_' + key + 'Hint', { c: country(f.country), d: last > first ? `${date(first)} – ${date(last)}` : date(first) }))));
+    return a;
+  };
+  return el('section', { className: 'services' }, el('h3', {}, t('services')),
+    link('stay', 'https://www.booking.com/searchresults.html?' + stay, '<path d="M3 19V6M3 15h18v4M21 15v-2a4 4 0 0 0-4-4h-6v6"/><circle cx="7" cy="11" r="2"/>'),
+    link('todo', 'https://www.getyourguide.com/s/?' + todo, '<path d="M4 7h16v3.500a1.500 1.500 0 0 0 0 3V17H4v-3.500a1.500 1.500 0 0 0 0-3zM14 7v10"/>'),
+    DATA[f.country] ? link('data', `https://www.airalo.com/${DATA[f.country]}-esim`, '<path d="M4 20h2v-4H4zM10 20h2v-8h-2zM16 20h2V6h-2z"/>') : null,
+    el('p', {}, t(Object.values(PARTNERS).some(Boolean) ? 'servicesPaid' : 'servicesNote')));
+}
+
+/* ---------- Premium: meet a friend, and the whole year ---------- */
+let premium = { offered: false, active: false, price: null };
+/** Asks our server, which asks Stripe. The server also checks it for every premium search. */
+async function loadPremium() {
+  try { premium = await api('premium', {}); } catch { return; }
+  render(); if (open) renderDetail();
+}
+async function send(path, body) {
+  await awake;
+  const r = await fetch(`${SERVER}api/premium/${path}?lang=${lang}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}) }, body: JSON.stringify(body ?? {}) });
+  if (r.status === 401) dropSession();
+  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+  return r.json();
+}
+const hasExtras = () => premium.offered || premium.active;
+const needPremium = then => (premium.active ? then() : openPremium());
+/** Goes to Stripe's page to pay, or to manage what was bought. Cards are never typed in here. */
+async function toStripe(path, button) {
+  button.disabled = true;
+  try {
+    const { url } = await send(path);
+    if (!url.startsWith('https://')) throw new Error('address');
+    location.href = url;
+  } catch { button.disabled = false; button.nextElementSibling.textContent = t('payFailed'); }   // a toast would be behind the window
+}
+function openPremium() {
+  const box = $('premium'), p = premium.price, buy = el('button', { type: 'button', className: 'button', onclick: () => {
+    if (guest()) { box.close(); askLogin(async () => { search(); await loadPremium(); if (!premium.active) openPremium(); }); } else toStripe(premium.active ? 'portal' : 'checkout', buy);
+  } }, t(premium.active ? 'premiumManage' : guest() ? 'premiumSignIn' : 'premiumBuy'));
+  box.replaceChildren(el('h2', { id: 'premiumTitle' }, 'SocialStrats Premium'),
+    el('ul', {}, ...['meet', 'year'].map(k => el('li', {}, el('b', {}, t(k + 'Title')), el('span', {}, t(k + 'Hint'))))),
+    ...(p && !premium.active ? [el('p', { className: 'cost' }, el('strong', {}, money(p.amount, p.currency)), ` ${t(p.interval === 'year' ? 'perYear' : 'perMonth')}`)] : []),
+    buy, el('p', { className: 'small', role: 'status' }, t(premium.active ? 'premiumOn' : 'premiumTerms')),
+    el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close')));
+  if (!box.open) box.showModal();
+}
+/** The message for a premium search that did not work. */
+const extraError = e => { if (e.status === 402 || e.status === 401) { premium.active = false; openPremium(); } return t({ 429: 'busy', 503: 'paused' }[e.status] ?? 'failed'); };
+/** One month as the server wants it. The current month starts today. */
+const monthQuery = month => ({ start: month + '-01' < today ? today : month + '-01', end: addDays(addMonths(month, 1) + '-01', -1), trip: 'return', nightsMin: state.nights[0], nightsMax: state.nights[1], currency: state.currency, lang });
+
+let meet = { friend: '', month: '' }, meeting = 0;
+function openMeet() {
+  const box = $('meet'), months = Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i));
+  const name = a => `${a.name} (${a.code})`, mine = state.from[0];
+  if (!mine) return toast(t('noFrom'));
+  const start = el('select', { 'aria-label': t('from') }), when = el('select'), list = el('datalist', { id: 'meetPlaces' }, ...[...airports.values()].map(a => el('option', { value: name(a) })));
+  fillSelect(start, state.from.map(c => [c, cityOf(c)]), mine);
+  fillSelect(when, months.map(m => [m, monthName(m)]), meet.month || (months.includes(state.when) ? state.when : months[1]));
+  const friend = el('input', { type: 'text', value: airports.has(meet.friend) ? name(airports.get(meet.friend)) : '', placeholder: t('addAirport') });
+  friend.setAttribute('list', 'meetPlaces');
+  const out = el('div', { className: 'meetings', 'aria-live': 'polite' }), go = el('button', { type: 'submit', className: 'button' }, t('meetGo'));
+  const find = async e => {
+    e.preventDefault();
+    const q = plain(friend.value.trim()), all = [...airports.values()], hit = q && (all.find(a => plain(name(a)) === q || a.code.toLowerCase() === q) ?? all.find(a => plain(a.name).startsWith(q)));
+    if (!hit || hit.code === start.value) { out.replaceChildren(el('p', {}, t(hit ? 'meetSame' : 'noAirport'))); return friend.focus(); }
+    friend.value = name(hit); meet = { friend: hit.code, month: when.value };
+    const turn = ++meeting;
+    go.disabled = true; out.replaceChildren(flying(), el('p', {}, t('meetWait')));
+    try {
+      const found = await ask('premium/meet', { ...monthQuery(when.value), from: start.value, friend: hit.code, ...only(), ...(isWeekend() ? { outDays: 'FRIDAY', backDays: 'SUNDAY' } : {}) });
+      if (turn !== meeting) return;
+      const scale = priceScale(found.map(m => m.mine.price + m.theirs.price).sort((a, b) => a - b));
+      out.replaceChildren(...(found.length ? found.map(({ mine: a, theirs: b }) => el('button', { type: 'button', className: 'meeting', onclick: () => { box.close(); openDetail(a); } },
+        photo(a.to, true), el('span', {}, el('b', {}, cityOf(a.to)), el('small', {}, `${date(a.out.departs)} – ${date(a.back.departs)}`),
+          ...[a, b].map(f => el('small', {}, `${cityOf(f.from)}: `, el('span', {}, `${money(f.price, f.currency)}, ${clock(f.out.departs)} – ${clock(f.out.arrives)}`)))),
+        el('strong', { className: 'price ' + scale.tone(a.price + b.price) }, money(a.price + b.price, a.currency, true)))) : [el('p', {}, t('meetNone'))]));
+    } catch (e) { if (turn === meeting) out.replaceChildren(el('p', {}, extraError(e))); }
+    finally { go.disabled = false; }
+  };
+  box.replaceChildren(el('h2', { id: 'meetTitle' }, t('meetTitle')), el('p', {}, t('meetHint')),
+    el('form', { onsubmit: find }, el('label', {}, t('meetMe'), start), el('label', {}, t('meetFriend'), friend), el('label', {}, t('when'), when), list, go), out,
+    el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close')));
+  if (!box.open) box.showModal();
+}
+/** The cheapest trip in each of the next twelve months. Loaded only when asked for, three months at a time. */
+const years = new Map();
+const yearKey = f => [f.from, f.to, state.nights.join('-'), f.currency, lang].join();
+async function loadYear(f) {
+  const key = yearKey(f), found = {}, months = Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i)), left = [...months];
+  years.set(key, { months, found });
+  const show = () => { if (open && yearKey(open.trip) === key) renderDetail(); };
+  show();
+  let stopped = false;
+  await Promise.all([1, 2, 3].map(async () => {
+    while (left.length && !stopped) {
+      const m = left.shift();
+      try { found[m] = (await ask('premium/year', { ...monthQuery(m), from: f.from, to: f.to, currency: f.currency, ...only() })).trip; }
+      catch (e) { if (!stopped && (e.status === 402 || e.status === 401)) { stopped = true; years.delete(key); extraError(e); } found[m] = undefined; }
+      show();
+    }
+  }));
+  if (!stopped) { years.get(key).done = true; show(); }
+}
+function yearBox() {
+  const f = open.trip;
+  if (!hasExtras() || !open.backMonth || mixed(f)) return null;
+  const y = years.get(yearKey(f)), box = el('section', { className: 'year' }, el('h3', {}, t('yearTitle'), el('span', { className: 'tag' }, 'Premium')));
+  if (!y) { box.append(el('p', {}, t('yearHint')), el('button', { type: 'button', className: 'button quiet', onclick: () => needPremium(() => loadYear(f)) }, t('yearGo'))); return box; }
+  const prices = Object.values(y.found).filter(Boolean).map(x => x.price).sort((a, b) => a - b), scale = priceScale(prices);
+  box.append(el('div', { className: 'yearGrid' }, ...y.months.map(m => {
+    const x = y.found[m], waiting = !(m in y.found);
+    const b = el('button', { type: 'button', disabled: !x, className: x ? scale.tone(x.price) : waiting ? 'wait' : '', 'aria-pressed': String(!!x && tripId(x) === tripId(f)), onclick: () => openDetail(x) },
+      new Intl.DateTimeFormat(locale(), { month: 'short', timeZone: 'UTC' }).format(day(m + '-01')), el('b', {}, x ? money(x.price, x.currency, true) : waiting ? '…' : '–'));
+    b.setAttribute('aria-label', `${monthName(m)}, ${x ? money(x.price, x.currency) : t(waiting ? 'loading' : 'noDays')}`);
+    b.dataset.day = 'year' + m;
+    return b;
+  })), y.done ? el('p', {}, prices.length ? t('yearFound', { p: money(prices[0], f.currency), m: monthName(y.months.find(m => y.found[m]?.price === prices[0])) }) : t('noDays')) : null);
+  return box;
 }
 
 /* ---------- One trip ---------- */
@@ -1117,6 +1257,7 @@ function renderDetail() {
       el('button', { type: 'button', 'aria-pressed': String(o.from === f.from && airlineNames(o) === airlineNames(f)), onclick: () => openDetail(o) }, badges(o), `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
     el('div', { className: 'tabs', role: 'group' }, tab('out'), isReturn ? tab('back') : null),
     ...(guest() ? [el('div', { className: 'login' }, ...loginCard('fullTrip', () => { if (open) { renderDetail(); loadMonths(); } }).children)] : [...monthGrid(side), ...flightList(side)]),
+    yearBox(), complete ? services(f) : null,
     complete ? el('p', { className: 'terms' }, terms) : null,
     about?.photo ? el('p', { className: 'credit' }, el('a', { href: about.source, target: '_blank', rel: 'noopener' }, t('photoBy', { x: about.by }))) : null,
     el('div', { className: 'sum' + (split(f) ? ' both' : '') },
@@ -1451,5 +1592,5 @@ async function start() {
 fetch('places.json').then(x => (x.ok ? x.json() : {})).then(d => { facts = d; if (!open) render(); }, () => {});
 document.querySelectorAll('link[media=print]').forEach(l => (l.media = 'all'));   // the font, loaded without holding up the page
 atTop();
-start();
+start().then(loadPremium);
 loadMap();

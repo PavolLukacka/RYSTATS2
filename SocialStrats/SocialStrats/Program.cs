@@ -28,6 +28,8 @@ builder.Services.AddSingleton<Ryanair>();
 builder.Services.AddSingleton<Wizz>();
 builder.Services.AddSingleton<Planner>();
 builder.Services.AddSingleton<Members>();
+builder.Services.AddSingleton<Premium>();
+builder.Services.AddHttpClient("stripe", client => client.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHttpClient(Courier.HttpName, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(20);
@@ -100,6 +102,25 @@ app.MapPost("/api/session", async (Proof proof, Members members, HttpContext ctx
     try { return await members.SignInAsync(proof.Credential, ct) is { } pass ? Results.Ok(pass) : Results.Unauthorized(); }
     catch (HttpRequestException) { return Results.StatusCode(StatusCodes.Status502BadGateway); }
 }).RequireRateLimiting("sign-in");
+// Premium. The money part goes to Stripe; what we answer is personal and never kept by a browser.
+var pay = app.MapGroup("/api/premium").AddEndpointFilter(async (ctx, next) =>
+{
+    ctx.HttpContext.Response.Headers.CacheControl = "no-store";
+    try { return await next(ctx); }
+    catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException || (e is TaskCanceledException && !ctx.HttpContext.RequestAborted.IsCancellationRequested))
+    {
+        app.Logger.LogWarning("Stripe did not answer: {Message}", e.Message);
+        return Results.StatusCode(StatusCodes.Status502BadGateway);
+    }
+});
+pay.MapGet("", async (Premium premium, HttpContext ctx, CancellationToken ct) =>
+    new { offered = premium.Offered, active = await premium.HasAsync(ctx.Items["member"] as string, ct), price = await premium.PriceAsync(ct) }).RequireRateLimiting("api");
+pay.MapPost("/checkout", async (string? lang, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
+    : Results.Ok(new { url = await premium.CheckoutAsync(member, ctx.Request.Headers.Origin, Input.Lang(lang), ct) })).RequireRateLimiting("sign-in");
+pay.MapPost("/portal", async (string? lang, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
+    : await premium.PortalAsync(member, ctx.Request.Headers.Origin, Input.Lang(lang), ct) is { } url ? Results.Ok(new { url }) : Results.NotFound()).RequireRateLimiting("sign-in");
+pay.MapPost("/confirm", async (Bought bought, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
+    : Results.Ok(new { active = await premium.ConfirmAsync(member, bought.Session, ct) })).RequireRateLimiting("sign-in");
 app.MapGet("/privacy", () => Results.Redirect("/privacy.html"));
 
 var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(async (ctx, next) =>
@@ -107,7 +128,8 @@ var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(asyn
     try
     {
         var answer = await next(ctx);
-        ctx.HttpContext.Response.Headers.CacheControl = "private, max-age=300";   // the same search again need not come here
+        // The same search again need not come here, but a refusal may be over a moment later, after signing in or paying.
+        ctx.HttpContext.Response.Headers.CacheControl = answer is IStatusCodeHttpResult { StatusCode: >= 400 } ? "no-store" : "private, max-age=300";
         return answer;
     }
     catch (BadInput e)
@@ -192,6 +214,30 @@ full.MapGet("/flights", async (string from, string to, string date, bool? back, 
 {
     await planner.CheckAsync([Input.Iata(from), Input.Iata(to)], ct);
     return await planner.FlightsAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Soon(date), Input.Currency(currency), Input.Airlines(airlines), ct);
+});
+
+// Only for people with Premium. These take many airline requests each, so they also wait behind ordinary searches.
+var extra = api.MapGroup("/premium").AddEndpointFilter(async (ctx, next) =>
+{
+    var premium = ctx.HttpContext.RequestServices.GetRequiredService<Premium>();
+    if (await premium.HasAsync(ctx.HttpContext.Items["member"] as string, ctx.HttpContext.RequestAborted)) return await next(ctx);
+    return ctx.HttpContext.Items["member"] == null ? Results.Unauthorized() : Results.StatusCode(StatusCodes.Status402PaymentRequired);
+});
+extra.MapGet("/meet", async ([AsParameters] Search search, string friend, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    if (query.End > query.Start.AddDays(31)) throw new BadInput("Pick one month.");
+    Courier.WorkQuietly();
+    await planner.CheckAsync([origins[0], Input.Iata(friend)], ct);
+    return await planner.MeetAsync(origins[0], Input.Iata(friend), query, search.Lang, ct);
+});
+extra.MapGet("/year", async ([AsParameters] Search search, string to, Planner planner, CancellationToken ct) =>
+{
+    var (origins, query) = search.Read();
+    if (query.End > query.Start.AddDays(31)) throw new BadInput("Ask month by month.");
+    Courier.WorkQuietly();
+    await planner.CheckAsync([origins[0], Input.Iata(to)], ct);
+    return new { trip = await planner.CheapestAsync(origins[0], Input.Iata(to), query, search.Lang, ct) };
 });
 
 // Have the airport names ready before the first visitor asks for it.

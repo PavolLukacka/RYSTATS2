@@ -17,6 +17,7 @@ Stránka a server sú oddelené. Stránka sa preto otvorí hneď, aj keď bezpla
 | `Ryanair.cs`, `Wizz.cs` | Ceny, letiská a trvanie letov jednotlivých spoločností |
 | `Courier.cs` | Posiela požiadavky slušným tempom, po odmietnutí si dá prestávku |
 | `Members.cs` | Prihlásenie cez Google a kto môže používať všetko |
+| `Premium.cs` | Kto má zaplatené Premium. Pýta sa Stripe, vlastný zoznam nevedie |
 | `Shared.cs` | Rovnaké otázky viacerých ľudí spojí do jednej a odpoveď si zapamätá |
 
 Databáza nie je. Všetko zapamätané je v pamäti servera a po jeho uspaní zmizne.

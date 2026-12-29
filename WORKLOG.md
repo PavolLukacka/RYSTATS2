@@ -22,6 +22,22 @@ Open: what is unfinished, known problems, what the next agent should know
 # Entries
 
 ## 2026-12-29, Claude
+Asked: a Premium version paid through Stripe, and stays and services as affiliate links after picking a destination.
+Done:
+- `Premium.cs`, `Program.cs`, `Planner.cs`: subscription through Stripe Checkout and Customer Portal. No list of customers; a subscription carries the member code in `metadata[member]`, so changing `SESSION_KEY` breaks the link to people who pay. Off until `STRIPE_KEY` and `STRIPE_PRICE` are set, and it needs Google sign-in.
+- Premium functions: `MeetAsync` (two airports, same days) and `CheapestAsync` (called once per month for the year). Nothing that was free became paid. On a personal computer without `PAGE_ORIGINS` they are open. On the live site they stay hidden until Premium is offered.
+- `app.js`: `services` with `PARTNERS` (empty, so plain links without commission), `openPremium`, `openMeet`, `yearBox`. `account.js`: `afterPaying`.
+Checked: `tools/security/premium.py` with a stand-in for Stripe and `pentest.py`, 0 failed on a local copy. Page in Chrome, wide and 390, 375, 360, 320 px, sk, en, de, with real Ryanair prices. Real Booking.com, GetYourGuide and three Airalo pages opened with the right city or country.
+Not checked: real Stripe, Wizz Air in the two Premium functions, the other Airalo addresses.
+Open: not published and not pushed. Steps for the user are in `docs/nasadenie.md`. Before selling: seller details, terms, withdrawal, and a page host that allows selling.
+
+## 2026-12-29, Codex
+Asked: gather critical reviews and let the user choose fixes and add per-card notes.
+Done: six reviewers assessed bf16eb6. The external SocialStrats Review folder under Documents has 21 consolidated code or screenshot findings and one live HTTPS finding. This repository only received this log entry.
+Checked: review desk at desktop and 390 px, swipes, undo, saved notes, batch filtering and a disposable Codex patch test. The live HTTPS certificate still failed hostname verification.
+Open: no issues approved or applied during testing. The desk prepares isolated patches from bf16eb6 for review. Check against the current branch before applying them.
+
+## 2026-12-29, Claude
 Asked: weekend mode, a "good price" label, and a simple plan book to save trips and compare them, without making it too much.
 Done, all in `wwwroot`, on top of Codex's indexing commit `9f46542`, which is unchanged:
 - Weekends: `toggleWeekend`, `setEvening`, `weekendStrip`. It is the ordinary search with Friday out and Sunday back, so it needs no new state and the link can be shared. The old Thursday to Monday button in the date window now does the same.
