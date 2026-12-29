@@ -29,6 +29,7 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 | `SESSION_KEY` | Tajný kľúč na podpis preukazov, aspoň 32 náhodných znakov. Je len na Renderi, nikdy v gite. Po spustení Premium ho nemeňte, inak predplatné stratí väzbu na účty |
 | `STRIPE_KEY` | Obmedzený kľúč (restricted key) zo Stripe. Je len na Renderi, nikdy v gite. Prázdny znamená, že Premium sa nepredáva |
 | `STRIPE_PRICE` | ID ceny predplatného v Stripe (`price_...`) |
+| `FREE_PREMIUM` | E-maily ľudí s Premium zadarmo, oddelené čiarkou. Len na Renderi, nikdy v gite (repozitár je verejný). Človek sa musí po pridaní odhlásiť a znova prihlásiť |
 | `STRIPE_SELLS` | `true` znamená, že oficiálnym predajcom je Stripe (Managed Payments): rieši DPH v jednotlivých krajinách, reklamácie platieb a podporu k platbám, za 3,5 % navyše k bežným poplatkom. Slovensko je podporované, Stripe musí účet schváliť |
 
 ## Zapnutie prihlásenia

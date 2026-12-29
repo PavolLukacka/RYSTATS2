@@ -25,6 +25,7 @@ ok("someone else uses Anna's payment",conf(TB,sid)[1],b'{"active":false}')
 for bad_id in ('cs_../../customers','../prices/price_test','cs_test_doesnotexist1','x'*5000,None,''): ok('made-up payment '+str(bad_id)[:24],conf(TB,bad_id)[1],b'{"active":false}')
 ok('Boris is still locked out',call(Y,tok=TB)[0],402)
 ok('paid',conf(A,sid)[1],b'{"active":true}'); ok('Premium on',st(A)['active'],True)
+x=st(A); ok('no date from Stripe, no date shown',(x['until'],x['ending']),((None,False),))
 s,bd,_=call(Y,tok=A); print('     year:',s,bd[:160]); ok('year works',s,200)
 with cf.ThreadPoolExecutor(3) as ex: m1,m3,tr=ex.map(lambda p: call(p,tok=A),(M,M+',BER',T2))
 for nm,x,n1 in (('two people',m1,2),('three people',m3,3)):
@@ -39,6 +40,14 @@ for nm,p in (('same airport',M.replace('friend=STN','friend=BTS')),('made-up fri
 n0=len(F('/state')['log']); s,bd,_=call(P+'/checkout',tok=A,data={},head=O); ok('nobody pays twice: opens the subscription instead',json.loads(bd)['url'],'https://billing.stripe.com/p/session/x')
 F('/set',{'subs':[{**sub,'status':'canceled'}]}); ok('an old payment after cancelling',conf(A,sid)[1],b'{"active":false}')
 F('/set',{'subs':[{**sub,'metadata':{'member':c},'status':'unpaid','indexed':True}]})
+EV,ev=person('eva'); FI,fi=person('filip'); items={'data':[{'current_period_end':1800000000}]}
+F('/set',{'subs':[{'id':'sub_e','status':'active','customer':'cus_e','metadata':{'member':ev},'items':items},{'id':'sub_f','status':'active','customer':'cus_f','metadata':{'member':fi},'items':items,'cancel_at_period_end':True}]})
+x=st(EV); ok('paid until, renews',(x['until'],x['ending']),((1800000000000,False),)); x=st(FI); ok('paid until, cancelled',(x['until'],x['ending']),((1800000000000,True),))
+def mail(sub,address,**k): return json.loads(login(g(sub=sub,email=address,**k))[1])['token']   # the server runs with FREE_PREMIUM=free@example.com
+G=mail('gift','Free@Example.com',email_verified=True); x=st(G); ok('free Premium by e-mail',(x['active'],x['gift'],call(Y,tok=G)[0]),((True,True,200),))
+for nm,t in (('e-mail not verified',mail('fake1','free@example.com',email_verified=False)),('e-mail without a proof',mail('fake2','free@example.com')),('another e-mail',mail('fake3','xfree@example.com',email_verified=True))): ok('no free Premium: '+nm,(st(t)['active'],call(Y,tok=t)[0]),((False,402),))
+n1=len(F('/state')['log']); call(P+'/checkout',tok=G,data={},head=O); ok('free Premium is never charged',len(F('/state')['log']),n1)
+F('/set',{'down':True}); ok('free Premium works while Stripe is down',call(Y,tok=mail('gift2','free@example.com',email_verified=True))[0],200); F('/set',{'down':False})
 F('/set',{'down':True}); D,_=person('dana'); s,bd,_=call(Y,tok=D); ok('Stripe is down: no free access, no details',(s,b'rk_' in bd or b'stripe' in bd.lower()),((502,False),)); ok('ordinary search still works then',call('/api/fares?'+Q,tok=D)[0],200); F('/set',{'down':False})
 ok('starting payments is limited',[call(P+'/checkout',ip='203.0.113.77',tok=C,data={})[0] for _ in range(12)].count(429),2)
 print('\nfailed:',bad)

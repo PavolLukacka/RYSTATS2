@@ -571,7 +571,8 @@ function labels() {
   $('max').setAttribute('aria-label', t('maxPrice'));
   $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').textContent = t('key'); switchLabel();
   $('searchDoneTop').textContent = t('done');
-  document.querySelectorAll('a[href^="privacy.html"]').forEach(a => (a.href = 'privacy.html#' + lang));
+  for (const page of ['privacy.html', 'terms.html']) document.querySelectorAll(`a[href^="${page}"]`).forEach(a => (a.href = `${page}#${lang}`));
+  $('termsLink').hidden = !TERMS;
   chips(); summaries(); whenPop(); tripPop(); timePop();
 }
 function summaries() {
@@ -644,6 +645,12 @@ function toggleWeekend() {
 function setEvening() {
   if (guest()) return askLogin(setEvening);
   setWeekend(isEvening() ? { outOff: null, backOff: null } : { outOff: EVENING, backOff: EVENING });
+}
+/** With one airline chosen the other is missing on purpose. The choice is remembered, so the list says it. */
+function oneAirline() {
+  const box = $('oneAirline');
+  box.hidden = showSaved || state.airlines === 'all';
+  if (!box.hidden) box.replaceChildren(el('span', {}, t('onlyAirline', { x: AIRLINES[state.airlines] })), el('button', { type: 'button', className: 'link', onclick: () => { state.airlines = 'all'; tripPop(); timePop(); search(); } }, t('showBoth')));
 }
 let stripFor = '';
 /** The coming weekends above the list. It is rebuilt only after a change, so it keeps its place when scrolled. */
@@ -1020,7 +1027,7 @@ function render(newResults = false) {
     fillSelect($('country'), [['', t('allCountries')], ...codes], codes.some(c => c[0] === keep) ? keep : '');
   }
   updateToCount();
-  renderBudget(); renderProgress(); weekendStrip(); compareBar();
+  renderBudget(); renderProgress(); oneAirline(); weekendStrip(); compareBar();
   $('budget').classList.toggle('short', tips != null);
   const known = THEMES.filter(x => places.some(p => facts[p.key]?.themes.includes(x)));
   const at = [...$('themes').children].indexOf(document.activeElement);
@@ -1242,10 +1249,13 @@ function services(f) {
 }
 
 /* ---------- Premium: meet a friend, and the whole year ---------- */
+/** terms.html still has blanks for the seller's name and address. Set to true once they are filled in: that shows every link to it. */
+const TERMS = false;
 let premium = { offered: false, active: false, price: null };
 /** Asks our server, which asks Stripe. The server also checks it for every premium search. */
 async function loadPremium() {
   try { premium = await api('premium', {}); } catch { return; }
+  accountButton(); if ($('account').open) openAccount();
   render(); if (open) renderDetail();
 }
 async function send(path, body) {
@@ -1273,7 +1283,7 @@ function openPremium() {
   box.replaceChildren(el('h2', { id: 'premiumTitle' }, 'SocialStrats Premium'),
     el('ul', {}, ...['meet', 'tours', 'year', 'stays'].map(k => el('li', {}, el('b', {}, t(k + 'Title')), el('span', {}, t(k === 'stays' ? 'staysPitch' : k + 'Hint'))))),
     ...(p && !premium.active ? [el('p', { className: 'cost' }, el('strong', {}, money(p.amount, p.currency)), ` ${t(p.interval === 'year' ? 'perYear' : 'perMonth')}`)] : []),
-    buy, el('p', { className: 'small', role: 'status' }, t(premium.active ? 'premiumOn' : 'premiumTerms')),
+    ...(premium.gift ? [] : [buy]), el('p', { className: 'small', role: 'status' }, t(premium.gift ? 'premiumGift' : premium.active ? 'premiumOn' : 'premiumTerms'), ' ', TERMS ? el('a', { href: 'terms.html#' + lang, target: '_blank', rel: 'noopener' }, t('terms')) : null),
     el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close')));
   if (!box.open) box.showModal();
 }
@@ -1455,7 +1465,8 @@ function openDetail(f) {
 async function loadPairs(place) {
   if (open?.place !== place || place.pairs) return;
   let list = null;
-  try { list = await ask('combinations', { ...asked, to: place.key }); } catch { /* shown below the table */ }
+  const from = asked;
+  try { list = await twice(() => ask('combinations', { ...from, to: place.key })); } catch { /* shown below the table */ }
   if (list && places.includes(place)) {
     place.pairs = list;
     const best = list.filter(split).sort((a, b) => a.price - b.price)[0];
@@ -1484,7 +1495,7 @@ function pairTable() {
   return el('div', { className: 'pairs' }, el('table', {},
     el('thead', {}, el('tr', {}, el('td', {}), el('th', { colSpan: cols.length, scope: 'colgroup' }, t('backTo'))), el('tr', {}, el('th', { scope: 'col' }, t('alsoFrom')), ...cols.map(c => el('th', { scope: 'col' }, cityOf(c))))),
     el('tbody', {}, ...rows.map(a => el('tr', {}, el('th', { scope: 'row' }, cityOf(a)), ...cols.map(b => cell(a, b)))))),
-    open.pairsFailed ? el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', 'data-day': 'retryPairs', onclick: () => { open.pairsFailed = false; renderDetail(); loadPairs(place); } }, t('retry'))) : null);
+    open.pairsFailed && rows.some(a => cols.some(b => !best.has(id(a, b)))) ? el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', 'data-day': 'retryPairs', onclick: () => { open.pairsFailed = false; renderDetail(); loadPairs(place); } }, t('retry'))) : null);
 }
 function closeDetail(redraw = true) {
   if (!open) return;
@@ -1500,6 +1511,14 @@ function closeDetail(redraw = true) {
   hover(null);
 }
 const ends = (trip, side) => (side === 'out' ? [trip.from, trip.to] : [trip.to, trip.home ?? trip.from]);
+/** One more try after a moment. Most failures are a server waking up or an airline that was busy for a second. */
+async function twice(ask) {
+  try { return await ask(); } catch (e) {
+    if (e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
+    await new Promise(go => setTimeout(go, 2500));
+    return ask();
+  }
+}
 async function loadMonths() {
   if (guest()) return;
   const mine = open;
@@ -1509,7 +1528,8 @@ async function loadMonths() {
     const after = side === 'back' && mine.trip.out?.arrives ? mine.trip.out.arrives.slice(0, 16) : '';
     if (month && (mine.days[side]?.month !== month || (mine.days[side]?.after ?? '') !== after)) jobs.push((async () => {
       let days = null;
-      try { days = await ask('calendar', { from, to, back: side === 'back', month, currency: mine.trip.currency, ...(after ? { after } : {}), ...limits(side) }); } catch { /* shown as failed */ }
+      const before = mine.days[side];
+      try { days = await twice(() => ask('calendar', { from, to, back: side === 'back', month, currency: mine.trip.currency, ...(after ? { after } : {}), ...limits(side) })); } catch { if (before?.month === month) days = before.days; /* prices already shown stay */ }
       if (open === mine && month === monthOf(side) && (side !== 'back' || (mine.trip.out?.arrives?.slice(0, 16) ?? '') === after)) { mine.days[side] = { month, after, days }; renderDetail(); }
     })());
     if (on && mine.flights[side]?.on !== on) jobs.push((async () => {

@@ -21,6 +21,16 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude (Premium badge, free Premium, hidden airline)
+Asked: a badge for Premium, a fuller profile, terms, affiliate links, free Premium for two people, Wizz Air missing on the live page, no "fares did not load" when they are loaded.
+Done:
+- `account.js`, `app.css`: gold ring and tag for people who have Premium, profile with plan, renewal date, saved trips, end of sign-in.
+- `Premium.cs`: answers `until`, `ending`, `gift`. `Members.cs`: `FREE_PREMIUM` (e-mails, typed in on Render only, never in git) gives free Premium; the pass carries a code of the address, and people must sign in again after being added.
+- `app.js`: Wizz Air was not broken, the "only Ryanair" choice is remembered. The list now says so, with a button for both. A calendar or combination that fails to reload is tried once more and keeps the prices already shown.
+- `terms.html` (started by another agent) stays uncommitted: it has blanks for the seller. Fill them in, set `TERMS` in `app.js` to true, commit it with the sitemap line. `publish-page.sh` refuses blanks.
+Checked: `premium.py` (new cases for dates and free Premium) and `pentest.py` 0 failed. Page tried locally in Chrome.
+Open: seller details for the terms. Partner account (Travelpayouts), then `PARTNERS` in `app.js` and the first sentence of `privacy.html`.
+
 ## 2026-12-29, Claude (go-live)
 Asked: publish Antigravity's update, everything on https, Stripe live.
 Done:

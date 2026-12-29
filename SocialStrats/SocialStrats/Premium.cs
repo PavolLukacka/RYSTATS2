@@ -16,7 +16,8 @@ partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryC
     readonly string stripe = settings["STRIPE_API"] ?? "https://api.stripe.com/v1/";
     readonly string[] pages = (settings["PAGE_ORIGINS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
 
-    public record Paid(bool Active, string? Customer);
+    /// <summary>Until is the end of the paid period. Ending says the subscription was cancelled and stops then.</summary>
+    public record Paid(bool Active, string? Customer, DateTimeOffset? Until = null, bool Ending = false, bool Gift = false);
     public record Price(decimal Amount, string Currency, string Interval);
 
     /// <summary>People have to be signed in to buy, because the subscription belongs to their account.</summary>
@@ -24,7 +25,19 @@ partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryC
     /// <summary>On someone's own computer there is nobody to pay, so everything is open.</summary>
     bool Own => pages.Length == 0 && !members.Required;
 
-    public async Task<bool> HasAsync(string? member, CancellationToken ct) => Own || (Offered && member != null && (await PaidAsync(member, ct)).Active);
+    public async Task<bool> HasAsync(string? member, CancellationToken ct) => (await StateAsync(member, ct)).Active;
+
+    /// <summary>What the page shows about the visitor's subscription.</summary>
+    public async Task<Paid> StateAsync(string? member, CancellationToken ct) 
+    {
+        if (Own) return new(true, null);
+        if (!Offered || member == null) return new(false, null);
+        if (!members.Gifted(member)) return await PaidAsync(member, ct);
+        // Someone with free Premium may still have a subscription to look after. Stripe being down takes nothing from them.
+        try { if (await PaidAsync(member, ct) is { Active: true } paid) return paid; }
+        catch (Exception e) when (e is HttpRequestException or JsonException || (e is TaskCanceledException && !ct.IsCancellationRequested)) { }
+        return new(true, null, Gift: true);
+    }
 
     public async Task<Paid> PaidAsync(string member, CancellationToken ct) => (await cache.SharedAsync("premium:" + member, ct, async (entry, ct) =>
     {
@@ -54,7 +67,7 @@ partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryC
     /// <summary>The address of Stripe's payment page, or of the page to manage a subscription that already runs.</summary>
     public async Task<string> CheckoutAsync(string member, string? origin, string lang, CancellationToken ct)
     {
-        if ((await PaidAsync(member, ct)).Active) return await PortalAsync(member, origin, lang, ct) ?? Home(origin);
+        if ((await StateAsync(member, ct)) is { Active: true }) return await PortalAsync(member, origin, lang, ct) ?? Home(origin);
         var order = new Dictionary<string, string>
         {
             ["mode"] = "subscription", ["line_items[0][price]"] = price, ["line_items[0][quantity]"] = "1", ["locale"] = lang,
@@ -85,7 +98,12 @@ partial class Premium(IConfiguration settings, IHttpClientFactory http, IMemoryC
     string Home(string? origin) => (pages.Contains(origin) ? origin : pages[0]) + "/";
     // While Stripe retries a card that failed, the subscription is past_due and people keep what they paid for.
     static Paid Read(JsonElement s) => new(Text(s, "status") is "active" or "trialing" or "past_due",
-        s.GetProperty("customer") is { ValueKind: JsonValueKind.Object } c ? Text(c, "id") : Text(s, "customer"));
+        s.GetProperty("customer") is { ValueKind: JsonValueKind.Object } c ? Text(c, "id") : Text(s, "customer"),
+        Time(s, "cancel_at") ?? PeriodEnd(s), Time(s, "cancel_at") != null || (s.TryGetProperty("cancel_at_period_end", out var e) && e.ValueKind == JsonValueKind.True));
+    /// <summary>Stripe keeps the paid period on the subscription's items.</summary>
+    static DateTimeOffset? PeriodEnd(JsonElement s) => s.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Object && items.TryGetProperty("data", out var all) && all.ValueKind == JsonValueKind.Array
+        ? all.EnumerateArray().Select(i => Time(i, "current_period_end")).Max() : null;
+    static DateTimeOffset? Time(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds(v.GetInt64()) : null;
     static string? MemberOf(JsonElement s) => s.TryGetProperty("metadata", out var m) && m.ValueKind == JsonValueKind.Object ? Text(m, "member") : null;
     static string? Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 

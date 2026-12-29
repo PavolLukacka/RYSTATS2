@@ -114,7 +114,10 @@ var pay = app.MapGroup("/api/premium").AddEndpointFilter(async (ctx, next) =>
     }
 });
 pay.MapGet("", async (Premium premium, HttpContext ctx, CancellationToken ct) =>
-    new { offered = premium.Offered, active = await premium.HasAsync(ctx.Items["member"] as string, ct), price = await premium.PriceAsync(ct) }).RequireRateLimiting("api");
+{
+    var paid = await premium.StateAsync(ctx.Items["member"] as string, ct);
+    return new { offered = premium.Offered, active = paid.Active, until = paid.Active ? paid.Until?.ToUnixTimeMilliseconds() : null, ending = paid.Active && paid.Ending, gift = paid.Gift, price = await premium.PriceAsync(ct) };
+}).RequireRateLimiting("api");
 pay.MapPost("/checkout", async (string? lang, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
     : Results.Ok(new { url = await premium.CheckoutAsync(member, ctx.Request.Headers.Origin, Input.Lang(lang), ct) })).RequireRateLimiting("sign-in");
 pay.MapPost("/portal", async (string? lang, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
@@ -122,6 +125,7 @@ pay.MapPost("/portal", async (string? lang, Premium premium, HttpContext ctx, Ca
 pay.MapPost("/confirm", async (Bought bought, Premium premium, HttpContext ctx, CancellationToken ct) => !premium.Offered ? Results.NotFound() : ctx.Items["member"] is not string member ? Results.Unauthorized()
     : Results.Ok(new { active = await premium.ConfirmAsync(member, bought.Session, ct) })).RequireRateLimiting("sign-in");
 app.MapGet("/privacy", () => Results.Redirect("/privacy.html"));
+app.MapGet("/terms", () => Results.Redirect("/terms.html"));
 
 var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(async (ctx, next) =>
 {

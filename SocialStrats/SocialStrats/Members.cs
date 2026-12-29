@@ -21,10 +21,25 @@ class Members(IConfiguration settings, IHttpClientFactory http)
     readonly SymmetricSecurityKey ours = new(settings["SESSION_KEY"] is { Length: >= 32 } s ? SHA256.HashData(Encoding.UTF8.GetBytes(s)) : RandomNumberGenerator.GetBytes(32));
     readonly JsonWebTokenHandler tokens = new() { MapInboundClaims = false };
     readonly SemaphoreSlim fetching = new(1);
+    // People who have Premium for free, by e-mail. The pass carries only a code made from the address, and only for people on this list.
+    readonly HashSet<string> free = [];
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> gifted = new();
     IList<SecurityKey> googleKeys = [];
     DateTime fetched;
 
     public bool Required => googleId != "";
+
+    /// <summary>True for a signed-in person on the free list. Taking someone off the list works at once.</summary>
+    public bool Gifted(string member) => gifted.ContainsKey(member);
+    string Code(string what) => Convert.ToHexString(HMACSHA256.HashData(ours.Key, Encoding.UTF8.GetBytes(what)))[..24];
+    HashSet<string> Free()
+    {
+        lock (free)
+        {
+            if (free.Count == 0) foreach (var mail in (settings["FREE_PREMIUM"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) free.Add(Code("mail:" + mail.ToLowerInvariant()));
+            return free;
+        }
+    }
 
     /// <summary>A short code for the person who sent this request, or null for a guest.</summary>
     public async Task<string?> WhoAsync(HttpRequest request)
@@ -34,7 +49,9 @@ class Members(IConfiguration settings, IHttpClientFactory http)
         {
             ValidIssuer = Name, ValidAudience = Name, IssuerSigningKey = ours, ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
         });
-        return found.IsValid ? found.ClaimsIdentity.FindFirst("sub")?.Value : null;
+        if (!found.IsValid || found.ClaimsIdentity.FindFirst("sub")?.Value is not { } member) return null;
+        if (found.ClaimsIdentity.FindFirst("free")?.Value is { } code && Free().Contains(code)) gifted[member] = true;
+        return member;
     }
 
     /// <summary>Swaps Google's proof of who someone is for a pass of our own. Null when the proof is not good.</summary>
@@ -55,11 +72,13 @@ class Members(IConfiguration settings, IHttpClientFactory http)
         if (!found.IsValid || found.ClaimsIdentity.FindFirst("sub")?.Value is not { Length: > 0 } person) return null;
 
         // The pass holds a code made from the account number, not the number, name or e-mail.
-        var code = Convert.ToHexString(HMACSHA256.HashData(ours.Key, Encoding.UTF8.GetBytes(person)))[..24];
+        var claims = new List<Claim> { new("sub", Code(person)) };
+        if (found.ClaimsIdentity.FindFirst("email_verified")?.Value is "true" or "True" && found.ClaimsIdentity.FindFirst("email")?.Value is { Length: > 0 } mail
+            && Code("mail:" + mail.ToLowerInvariant()) is var gift && Free().Contains(gift)) claims.Add(new("free", gift));
         var until = DateTime.UtcNow + PassLife;
         var pass = tokens.CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = Name, Audience = Name, Expires = until, Subject = new ClaimsIdentity([new Claim("sub", code)]),
+            Issuer = Name, Audience = Name, Expires = until, Subject = new ClaimsIdentity(claims),
             SigningCredentials = new(ours, SecurityAlgorithms.HmacSha256),
         });
         return new { token = pass, until = new DateTimeOffset(until).ToUnixTimeMilliseconds(), name = found.ClaimsIdentity.FindFirst("name")?.Value };

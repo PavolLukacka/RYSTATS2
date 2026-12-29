@@ -11,6 +11,9 @@ services:
       - type: rewrite
         source: /privacy
         destination: /privacy.html
+      - type: rewrite
+        source: /terms
+        destination: /terms.html
     headers:
       - path: /airports/*
         name: Cache-Control
@@ -45,6 +48,9 @@ services:
       - key: STRIPE_KEY
         sync: false
       - key: STRIPE_PRICE
+        sync: false
+      # E-mails of people with free Premium, separated by commas. Typed in on Render only, never here: this repo is public.
+      - key: FREE_PREMIUM
         sync: false
       # Stripe as the official seller (Managed Payments): it deals with VAT. Needs Stripe's approval of the account.
       - key: STRIPE_SELLS
