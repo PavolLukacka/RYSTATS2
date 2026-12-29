@@ -1,7 +1,7 @@
 # Architektúra
 
 ```
-prehliadač ── stránka (HTML, CSS, JS) ──> GitHub Pages, socialstrats.com
+prehliadač ── stránka (HTML, CSS, JS) ──> Cloudflare, socialstrats.com
      │
      └─────── ceny (JSON) ─────────────> server na Renderi ──> Ryanair, Wizz Air
 ```

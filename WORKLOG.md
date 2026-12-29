@@ -29,7 +29,9 @@ Done:
 - The domain was removed and added again in the GitHub Pages settings, which restarted the certificate request.
 Checked: eight cases in Chrome on a local copy with a pretended time zone, browser language and position, among them a language chosen by hand and a late location answer. After re-adding the domain GitHub had no certificate yet, for the main address or www. Test with `curl --resolve <name>:443:185.199.108.153`: a computer that remembers the old DNS records reaches the old Cloudflare setup, where https for www seems to work.
 - Later the same evening the owner chose Cloudflare (free plan). The nameservers changed in Squarespace at 22:13 to `dana` and `jihoon.ns.cloudflare.com`. All 12 records were compared first and match, email and `garancky` included. Cloudflare gives https and passes visitors on to GitHub Pages.
-Open: the page itself should move from GitHub Pages to Cloudflare before anything is sold, with GitHub kept as the backup. When https works for everyone (up to 48 hours), take `http://socialstrats.com` out of `PAGE_ORIGINS`, then switch on Google sign-in.
+- 22:30: the page itself is on Cloudflare too, project `socialstrats`, uploaded as a zip without giving Cloudflare access to GitHub. The route `socialstrats.com/*` points to it and fails open to GitHub Pages. `publish-page.sh` now also makes `page.zip`, which has to be uploaded in Cloudflare.
+- Commit `a8c5448` took in unfinished code of another agent by mistake (nine files changed 22:08 to 22:13: calendar after arrival, plans per account, clusters). `38c1890` took it out again. It is still uncommitted in the working copy. Commit files by name, never with `-a`.
+Open: When https works for everyone (up to 48 hours), take `http://socialstrats.com` out of `PAGE_ORIGINS`, then switch on Google sign-in.
 
 ## 2026-12-29, Claude
 Asked: a Premium version paid through Stripe, and stays and services as affiliate links after picking a destination.

@@ -2,7 +2,8 @@
 
 | Časť | Kde beží | Ako sa aktualizuje |
 |---|---|---|
-| Stránka socialstrats.com | GitHub Pages, vetva `gh-pages` v **verejnom** repozitári `RYSTATS2` | `sh tools/publish-page.sh` |
+| Stránka socialstrats.com | Cloudflare, Workers & Pages, projekt `socialstrats` | `sh tools/publish-page.sh`, potom nahrať `page.zip` cez New deployment |
+| Záloha na GitHube | GitHub Pages, vetva `gh-pages` v **verejnom** repozitári `RYSTATS2` | `sh tools/publish-page.sh` |
 | Server s cenami | Render, služba `socialstrats-api` | Render, Manual Deploy, Deploy latest commit |
 | Záložná stránka socialstrats.onrender.com | Render, služba `socialstrats` | rovnako |
 
@@ -13,7 +14,7 @@ Všetko je na bezplatných plánoch.
 ## Zverejnenie zmeny
 
 1. Zmenu uložte do gitu a pošlite do oboch repozitárov: `git push origin rework` a `git push private rework:main`.
-2. Stránka: `sh tools/publish-page.sh`. Zverejní len to, čo je uložené v gite. Zmena je viditeľná o pár minút.
+2. Stránka: `sh tools/publish-page.sh`. Zverejní zálohu na GitHube a pripraví `page.zip`. Ten nahrajte v Cloudflare: Workers & Pages, `socialstrats`, New deployment. Bez nahratia ostane na socialstrats.com stará verzia. Zverejní sa len to, čo je uložené v gite.
 3. Ak sa menil server (`*.cs`), spustite nasadenie v Renderi.
 
 Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `origin` je verejný `RYSTATS2`, `private` je tento.
@@ -43,7 +44,7 @@ Najprv musí fungovať `https` a prihlásenie, lebo predplatné patrí k účtu.
 1. V Stripe vytvorte produkt s opakovanou cenou (daňový kód `txcd_10103000`, softvér ako služba na osobné použitie) a v nastaveniach zapnite Customer Portal so zrušením predplatného.
 2. Vytvorte restricted key s právami: Checkout Sessions zápis, Customer Portal zápis, Subscriptions čítanie, Prices čítanie. Nič iné.
 3. Na Renderi zadajte `STRIPE_KEY` a `STRIPE_PRICE`. Začnite v testovacom režime a kúpte si Premium testovacou kartou zo stránok Stripe.
-4. Pred ostrým predajom doplňte údaje predajcu, obchodné podmienky a odstúpenie od zmluvy, a presuňte stránku z GitHub Pages, ktoré nie sú určené na predaj.
+4. Pred ostrým predajom doplňte údaje predajcu, obchodné podmienky a odstúpenie od zmluvy.
 
 ## Partnerské odkazy
 
@@ -56,4 +57,4 @@ Ubytovanie a služby pri ceste sú zatiaľ obyčajné odkazy bez provízie. Po s
 
 ## Doména
 
-Doména je kúpená v Squarespace, ale jej záznamy sa od 29. 12. 2026 spravujú v **Cloudflare** (nameservery `dana.ns.cloudflare.com` a `jihoon.ns.cloudflare.com`, bezplatný plán). Zmeny záznamov v Squarespace už nemajú účinok. Hlavná adresa a `www` idú cez Cloudflare na `pavollukacka.github.io`, certifikát https dáva Cloudflare. Záznam `garancky` patrí inej aplikácii a záznamy `MX` a `TXT` patria e-mailu, tie nemeňte.
+Doména je kúpená v Squarespace, ale jej záznamy sa od 29. 12. 2026 spravujú v **Cloudflare** (nameservery `dana.ns.cloudflare.com` a `jihoon.ns.cloudflare.com`, bezplatný plán). Zmeny záznamov v Squarespace už nemajú účinok. Certifikát https dáva Cloudflare. Trasa (route) `socialstrats.com/*` posiela návštevníkov na projekt `socialstrats`. Pod ňou zostal záznam na `pavollukacka.github.io`: keď trasu zmažete, stránku hneď ukazuje záloha z GitHubu. Záznam `garancky` patrí inej aplikácii a záznamy `MX` a `TXT` patria e-mailu, tie nemeňte.
