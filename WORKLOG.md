@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude (first partner link: Airalo)
+Asked: affiliate links; the manual install of Travelpayouts Drive did not work.
+Done: Drive is not used. It is a foreign script that changes the page and its links, and our Content-Security-Policy blocks it on purpose. "I'm here for White Label or API" in the setup skips it. The Airalo link is in `PARTNERS.data` in `app.js`; the advert note shows only where a partner link shows. `privacy.html` names Travelpayouts.
+Checked: Tirana has the partner link and the note, Sofia has neither.
+Open: Booking.com and GetYourGuide wait for Travelpayouts' review of the site (a few days). Then make their links there (Create link, Show full link) and put them into `stay` and `todo`.
+
 ## 2026-12-29, Claude (shared answers that outlive their freshness)
 Asked: keep the flights we get and recheck them for all visitors, so the airlines do not limit or lock us.
 Done: `Shared.cs`: a second `SharedAsync` with `old`. After the fresh time (Ryanair 30 min, Wizz Air 2 h) everybody gets the last answer at once (90 min and 4 h more) while one background request checks it for all. If the airline refuses, the last answer serves 12 h longer. At most 12 checks at a time, and 2 minutes between tries. Used in `Ryanair.cs` and `Wizz.cs`, never for Stripe. `privacy.html` says up to a day.

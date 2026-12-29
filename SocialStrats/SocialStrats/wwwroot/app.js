@@ -1224,7 +1224,7 @@ function openCompare() {
  * Links to other companies. To earn a commission, put the link from their partner programme here, with {url} where the page
  * address goes, for example 'https://partner.example/click?id=123&to={url}'. Links with a partner are then labelled as adverts.
  */
-const PARTNERS = { stay: '', todo: '', data: '' };
+const PARTNERS = { stay: '', todo: '', data: 'https://tp.media/r?campaign_id=541&marker=832882&p=8310&trs=628299&u={url}' };
 /** Cities whose airport has a different name. Everywhere else the airport is named after the city. */
 const CITY = { AMM: 'Amman', GRO: 'Girona', REU: 'Reus', MLH: 'Basel', BFS: 'Belfast', BER: 'Berlin', BZR: 'Beziers', FRL: 'Forli', CRL: 'Brussels', BBU: 'Bucharest', OTP: 'Bucharest', SPX: 'Cairo', CDT: 'Castellon de la Plana', CIY: 'Comiso', NRN: 'Dusseldorf', EMA: 'Nottingham', FSC: 'Figari', HHN: 'Frankfurt', PIK: 'Glasgow', GOT: 'Gothenburg', HER: 'Heraklion', XRY: 'Jerez de la Frontera', FKB: 'Baden-Baden', KSF: 'Kassel', RVN: 'Rovaniemi', LBA: 'Leeds', LGW: 'London', LTN: 'London', STN: 'London', FNC: 'Funchal', BGY: 'Milan', MXP: 'Milan', RMU: 'Murcia', NQY: 'Newquay', SZY: 'Olsztyn', TRF: 'Oslo', BVA: 'Paris', ORY: 'Paris', XCR: 'Chalons-en-Champagne', TAT: 'Poprad', PVK: 'Preveza', CIA: 'Rome', FCO: 'Rome', QSR: 'Salerno', ARN: 'Stockholm', NYO: 'Stockholm', VST: 'Stockholm', TFN: 'Tenerife', TFS: 'Tenerife', TUF: 'Tours', TPS: 'Trapani', VXO: 'Vaxjo', VCE: 'Venice', TSF: 'Venice', VIT: 'Vitoria-Gasteiz', WAW: 'Warsaw', WMI: 'Warsaw', RDO: 'Radom' };
 /** Outside the EU roaming can be dear, so a data plan is worth a mention there. */
@@ -1245,7 +1245,7 @@ function services(f) {
     link('stay', 'https://www.booking.com/searchresults.html?' + stay, '<path d="M3 19V6M3 15h18v4M21 15v-2a4 4 0 0 0-4-4h-6v6"/><circle cx="7" cy="11" r="2"/>'),
     link('todo', 'https://www.getyourguide.com/s/?' + todo, '<path d="M4 7h16v3.500a1.500 1.500 0 0 0 0 3V17H4v-3.500a1.500 1.500 0 0 0 0-3zM14 7v10"/>'),
     DATA[f.country] ? link('data', `https://www.airalo.com/${DATA[f.country]}-esim`, '<path d="M4 20h2v-4H4zM10 20h2v-8h-2zM16 20h2V6h-2z"/>') : null,
-    el('p', {}, t(Object.values(PARTNERS).some(Boolean) ? 'servicesPaid' : 'servicesNote')));
+    el('p', {}, t(PARTNERS.stay || PARTNERS.todo || (PARTNERS.data && DATA[f.country]) ? 'servicesPaid' : 'servicesNote')));
 }
 
 /* ---------- Premium: meet a friend, and the whole year ---------- */
