@@ -241,5 +241,6 @@ def main():
     new = [f'<url><loc>{SITE}{HOME[l] + "/" if HOME[l] else ""}</loc></url>' for l in ('en', 'sk', 'de')] + [f'<url><loc>{SITE}{SLUG[a][l]}/</loc><lastmod>{TODAY}</lastmod></url>' for a in SLUG for l in LANGS]
     io.open(path, 'w', encoding='utf-8', newline='\n').write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join(f'  {u}\n' for u in new + keep) + '</urlset>\n')
 
-homes()
-if '--home' not in sys.argv: main()
+if __name__ == '__main__':
+    homes()
+    if '--home' not in sys.argv: main()

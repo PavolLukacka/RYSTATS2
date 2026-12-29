@@ -21,6 +21,11 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (social networks)
+Asked: accounts for social networks, posts, as automatic as possible.
+Done: `tools/social/post.py` makes a picture and a Slovak text from the day's prices, `.github/workflows/social.yml` sends it four times a week through Buffer from the private repository. Details in `docs/propagacia.md`.
+Checked: all four kinds made from live prices; sending only against a pretend Buffer. Nothing has been posted yet: it waits for the accounts and `BUFFER_API_KEY`.
+
 ## 2026-12-30, Claude (search engines)
 Asked: great SEO.
 Done:
