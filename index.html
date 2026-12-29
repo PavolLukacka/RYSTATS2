@@ -27,7 +27,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap" media="print">
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preload" href="places.json" as="fetch" crossorigin>
-<link rel="stylesheet" href="app.css?1ae10ad">
+<link rel="stylesheet" href="app.css?421278d">
 </head>
 <body>
 <header class="mini" id="mini">
@@ -38,14 +38,14 @@
 <main class="mapWrap"><div id="map"></div><div id="mapKey" hidden></div></main>
 <div class="shell">
   <form class="bar" id="search" autocomplete="off">
-    <div class="sheetTop"><b id="searchTitle" data-t="searchTitle"></b><button type="button" id="searchDoneTop" class="link sheetDoneTop" hidden></button><button type="button" id="searchClose" data-label="close">×</button></div>
+    <div class="sheetTop"><b data-t="searchTitle"></b><button type="button" id="searchClose" data-label="close">×</button></div>
     <a class="brand" href="./"><img src="logo.svg?2" alt="" width="36" height="36"><span>SocialStrats</span></a>
     <div class="seg from">
       <label for="airport" data-t="from"></label>
-      <div class="chips" id="chips"><input id="airport" role="combobox" aria-expanded="false" aria-controls="airports" aria-autocomplete="list" enterkeyhint="done"></div>
+      <div class="chips" id="chips"><input id="airport" role="combobox" aria-expanded="false" aria-controls="airports" aria-autocomplete="list"></div>
       <ul class="pop options" id="airports" role="listbox" hidden></ul>
     </div>
-    <div class="seg to"><label for="q" data-t="to"></label><input type="search" id="q" enterkeyhint="search"><small class="toCount" id="toCount" aria-live="polite" hidden></small></div>
+    <div class="seg to"><label for="q" data-t="to"></label><input type="search" id="q"></div>
     <div class="seg"><button type="button" class="open" data-pop="whenPop" aria-expanded="false"><span data-t="when"></span><b id="whenText"></b></button><div class="pop" id="whenPop" hidden></div></div>
     <div class="seg"><button type="button" class="open" data-pop="tripPop" aria-expanded="false"><span data-t="trip"></span><b id="tripText"></b></button><div class="pop" id="tripPop" hidden></div></div>
     <div class="seg"><button type="button" class="open" data-pop="timePop" aria-expanded="false"><span data-t="times"></span><b id="timeText"></b></button><div class="pop wide" id="timePop" hidden></div></div>
@@ -67,8 +67,7 @@
         <input type="range" id="max" min="0" step="1">
         <div class="sorts"><select id="sort" data-label="sort"></select><select id="country" data-label="country"></select></div>
       </div>
-      <div class="savedHead" id="savedHead" hidden><h2 id="savedTitle"></h2><span class="savedCount" id="savedCount"></span></div>
-      <div class="savedNotice" id="savedNotice" hidden></div>
+      <h2 id="savedTitle" hidden></h2>
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
       <section class="guide foot">
@@ -91,8 +90,6 @@
 <dialog class="account compare" id="compare" aria-labelledby="compareTitle"></dialog>
 <dialog class="account premium" id="premium" aria-labelledby="premiumTitle"></dialog>
 <dialog class="account meet" id="meet" aria-labelledby="meetTitle"></dialog>
-<dialog class="account" id="plansFull" aria-labelledby="plansFullTitle"></dialog>
-<dialog class="account" id="importPlans" aria-labelledby="importPlansTitle"></dialog>
 <section class="cookies" id="cookies" aria-label="Cookies" hidden>
   <p><span id="cookieText"></span> <a href="privacy.html" data-t="privacy"></a></p>
   <div><button type="button" id="cookieNo"></button><button type="button" id="cookieYes"></button></div>
@@ -100,9 +97,9 @@
 <section class="offer" id="offer" role="status" hidden></section>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="i18n.js?1ae10ad"></script>
-<script src="mapstyle.js?1ae10ad"></script>
-<script src="app.js?1ae10ad"></script>
-<script src="account.js?1ae10ad"></script>
+<script src="i18n.js?421278d"></script>
+<script src="mapstyle.js?421278d"></script>
+<script src="app.js?421278d"></script>
+<script src="account.js?421278d"></script>
 </body>
 </html>

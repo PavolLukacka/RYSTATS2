@@ -33,7 +33,7 @@ const THEMES = ['beach', 'city', 'culture', 'nature', 'party', 'ski'];
 const CURRENCIES = ['EUR', 'GBP', 'USD', 'CZK', 'PLN', 'HUF', 'CHF', 'SEK'];
 const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const AIRLINES = { FR: 'Ryanair', W6: 'Wizz Air' };
-const DAY = 1440, MAX_NIGHTS = 21, MAX_SAVED = 50;
+const DAY = 1440, MAX_NIGHTS = 21;
 const TIMES = ['outOff', 'outLand', 'backOff', 'backLand'];   // each is [from, to] in minutes, or null for any time
 const defaults = { from: ['BTS'], trip: 'return', when: '3', nights: [2, 5], home: 'any', airlines: 'all', outDays: [], backDays: [], outOff: null, outLand: null, backOff: null, backLand: null, currency: 'EUR', sort: 'price' };
 
@@ -45,7 +45,8 @@ const ZONES = { Bratislava: 'sk', Prague: 'sk', Vienna: 'de', Berlin: 'de', Busi
 const LANDS = { SK: 'sk', CZ: 'sk', AT: 'de', DE: 'de', CH: 'de', LI: 'de', GB: 'en', IE: 'en' };
 const zoneLang = ZONES[Intl.DateTimeFormat().resolvedOptions().timeZone?.split('/')[1]];
 let lang = [chosenLang, zoneLang, ...(navigator.languages || []).map(l => l.slice(0, 2)), 'en'].find(l => l in TEXT);
-let saved = [], gone = {};
+let saved = store.get('ss2-saved', []);
+if (!Array.isArray(saved)) saved = [];
 
 /** Drops anything unexpected from an old save or an edited link. */
 function clean(s) {
@@ -74,7 +75,7 @@ function fromLink(p) {
   for (const k of TIMES) if (p.has(k)) s[k] = list(k, '-').map(x => Number(x.slice(0, 2)) * 60 + Number(x.slice(2)));
   return s;
 }
-function toLink(extra = {}, includeLang = false) {
+function toLink() {
   const q = { from: state.from.join(','), trip: state.trip, when: state.when, currency: state.currency };
   if (state.trip === 'return') q.nights = state.nights.join('-');
   if (state.home === 'same') q.home = 'same';
@@ -82,35 +83,8 @@ function toLink(extra = {}, includeLang = false) {
   if (state.outDays.length) q.outDays = state.outDays.join('');
   if (state.trip === 'return' && state.backDays.length) q.backDays = state.backDays.join('');
   for (const k of activeTimes()) q[k] = spanText(state[k]);
-  if (state.sort !== 'price') q.sort = state.sort;
-  if (theme) q.theme = theme;
-  const queryText = $('q')?.value.trim().slice(0, 60) ?? '';
-  if (queryText) q.q = queryText;
-  const pickedCountry = $('country')?.value ?? '';
-  if (/^[A-Z]{2}$/.test(pickedCountry)) q.country = pickedCountry;
-  if (max != null && Number.isFinite(max) && max > 0) q.max = String(Math.ceil(max));
-  if (includeLang) q.lang = lang;
-  for (const [k, v] of Object.entries(extra)) if (v) q[k] = v;
   return '?' + new URLSearchParams(q);
 }
-function readSharedTrip(p) {
-  const to = (p.get('to') || '').toUpperCase();
-  if (!/^[A-Z]{3}$/.test(to)) return null;
-  const cleanCode = v => (/^[A-Z]{3}$/.test(v || '') ? v : '');
-  const cleanTime = v => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v || '') ? v : '');
-  return {
-    to,
-    from: cleanCode((p.get('tFrom') || '').toUpperCase()),
-    home: cleanCode((p.get('tHome') || '').toUpperCase()),
-    out: cleanTime(p.get('tOut')),
-    back: cleanTime(p.get('tBack')),
-    air: /^[A-Z0-9,]{2,5}$/.test(p.get('tAir') || '') ? p.get('tAir') : '',
-  };
-}
-let initialQ = (params.get('q') || '').trim().slice(0, 60);
-let initialCountry = /^[A-Z]{2}$/.test((params.get('country') || '').toUpperCase()) ? params.get('country').toUpperCase() : '';
-let initialMax = (() => { const n = Number(params.get('max')); return params.has('max') && Number.isFinite(n) && n > 0 ? n : null; })();
-let initialTrip = params.has('from') ? readSharedTrip(params) : null;
 /** Whether a trip may end at another of the chosen airports. */
 const anyHome = () => state.trip === 'return' && state.home === 'any' && state.from.length > 1;
 /** Whether a trip may use one airline out and the other back. */
@@ -122,14 +96,14 @@ const activeTimes = () => TIMES.filter(k => state[k] && (state.trip === 'return'
 let airports = new Map();
 let places = [];          // one entry per destination: { key, fares: [cheapest first] }
 let status = 'loading';   // loading | ready | failed | busy | empty
-let max = initialMax;     // highest price; null means no limit
+let max = null;           // highest price; null means no limit
 let open = null;          // the trip shown in detail
 let showSaved = false;
 let facts = {};           // airport -> { themes, high and rain by month, photo }
-let theme = THEMES.includes(params.get('theme')) ? params.get('theme') : '';
+let theme = '';
 let tips = null;          // which three picks are on show; null means the whole list
 let asked = null;         // the last search as it was sent
-let checks = new Map();   // saved trip id -> { state: 'ok'|'gone'|'error', ... }
+let checks = new Map();   // saved trip id -> current price, or null when gone
 
 /* ---------- Language and formatting ---------- */
 const t = (key, vars = {}) => (TEXT[lang][key] ?? TEXT.en[key]).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
@@ -161,89 +135,23 @@ const SERVER = /(^|\.)(socialstrats\.com|onrender\.com)$/.test(location.hostname
 /** The public client ID from console.cloud.google.com. Empty means no signing in, and then nothing is locked. */
 const GOOGLE_ID = '';
 let session = store.get('ss7-session', null);        // { token, until }: our server's pass after signing in with Google
-/** Extracts the anonymous 24-hex member code from our server's pass (never name or email). */
-function accountKeyFromToken(token) {
-  try {
-    const part = String(token || '').split('.')[1];
-    if (!part) return null;
-    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
-    const sub = JSON.parse(json)?.sub;
-    return typeof sub === 'string' && /^[A-F0-9]{16,64}$/.test(sub) ? sub : null;
-  } catch { return null; }
-}
-const activeKey = () => (session?.until > Date.now() ? accountKeyFromToken(session.token) : null);
-const bucketKeys = key => (key ? { saved: `ss8-saved-${key}`, gone: `ss8-gone-${key}` } : { saved: 'ss2-saved', gone: 'ss6-gone' });
-let planKey = activeKey();
-let editing = null, picks = new Set();
-function loadPlansBucket(key = activeKey()) {
-  planKey = key;
-  const b = bucketKeys(key), s = store.get(b.saved, []), g = store.get(b.gone, {});
-  saved = Array.isArray(s) ? s : [];
-  gone = g && typeof g === 'object' && !Array.isArray(g) ? g : {};
-  checks = new Map(); picks = new Set(); editing = null;
-}
-const savePlans = () => store.set(bucketKeys(planKey).saved, saved);
-const saveGone = () => store.set(bucketKeys(planKey).gone, gone);
-loadPlansBucket();
 /** A guest can search. Calendars, other flights, times and the full Wizz Air check need signing in; the server insists on it too. */
 const guest = () => !!GOOGLE_ID && !!SERVER && !(session?.until > Date.now());
-let asleep = false, serverAwake = !SERVER, wakePromise = null, wakeFailed = false;
-function fetchWithTimeout(url, options = {}, ms = 30000, callerSignal = null) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(new DOMException('Timeout', 'TimeoutError')), ms);
-  const onAbort = () => ctl.abort(callerSignal.reason);
-  if (callerSignal) {
-    if (callerSignal.aborted) ctl.abort(callerSignal.reason);
-    else callerSignal.addEventListener('abort', onAbort, { once: true });
+let asleep = false;
+const awake = !SERVER ? null : (async () => {
+  const slow = setTimeout(() => { asleep = true; if (status === 'loading') render(); }, 2500);
+  for (let tries = 0; tries < 40; tries++) {
+    try { if ((await (await fetch(SERVER + 'api/awake', { cache: 'no-store' })).text()) === 'yes') break; } catch { /* still waking */ }
+    await new Promise(done => setTimeout(done, 3000));
   }
-  return fetch(url, { ...options, signal: ctl.signal }).finally(() => {
-    clearTimeout(timer);
-    callerSignal?.removeEventListener('abort', onAbort);
-  });
-}
-function raceAbort(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-  return new Promise((done, fail) => {
-    const onAbort = () => fail(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(v => { signal.removeEventListener('abort', onAbort); done(v); }, e => { signal.removeEventListener('abort', onAbort); fail(e); });
-  });
-}
-function ensureAwake(signal, reset = false) {
-  if (serverAwake) return Promise.resolve();
-  if (reset) wakeFailed = false;
-  if (wakeFailed) return Promise.reject(new Error('Server did not wake up'));
-  if (!wakePromise) {
-    wakePromise = (async () => {
-      const deadline = Date.now() + 90000;
-      const slow = setTimeout(() => { asleep = true; if (status === 'loading') render(); }, 2500);
-      try {
-        while (Date.now() < deadline) {
-          try {
-            const r = await fetchWithTimeout(SERVER + 'api/awake', { cache: 'no-store' }, 8000);
-            if (r.ok && (await r.text()) === 'yes') { serverAwake = true; return; }
-          } catch { /* still waking */ }
-          const left = deadline - Date.now();
-          if (left <= 0) break;
-          await new Promise(done => setTimeout(done, Math.min(3000, left)));
-        }
-        wakeFailed = true;
-        throw new Error('Server did not wake up');
-      } finally {
-        clearTimeout(slow);
-        if (asleep) { asleep = false; if (status === 'loading') render(); }
-        wakePromise = null;
-      }
-    })();
-  }
-  return raceAbort(wakePromise, signal);
-}
+  clearTimeout(slow);
+  if (asleep) { asleep = false; if (status === 'loading') render(); }
+})();
 async function api(path, query, signal) {
-  await ensureAwake(signal);
+  await awake;
   signal?.throwIfAborted();
   const sent = guest() || !SERVER ? null : session?.token;
-  const r = await fetchWithTimeout(`${SERVER}api/${path}?${new URLSearchParams(query)}`, sent ? { headers: { Authorization: `Bearer ${sent}` } } : {}, 30000, signal);
+  const r = await fetch(`${SERVER}api/${path}?${new URLSearchParams(query)}`, { signal, ...(sent ? { headers: { Authorization: `Bearer ${sent}` } } : {}) });
   if (r.status === 401 && sent && sent === session?.token) dropSession();
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
@@ -299,17 +207,15 @@ async function pairUp(signal, key) {
   memory.set(key, places.flatMap(p => p.fares));
   if (scroller().scrollTop < 60 && !open && tips == null) render(); else show();
 }
-async function search(keepFilters = false) {
+async function search() {
   searching?.abort();
-  wakeFailed = false;
   const mine = (searching = new AbortController());
   store.set('ss3-search', state);
   history.replaceState(null, '', toLink());
   if (guest()) TIMES.forEach(k => (state[k] = null));
   summaries();
   closeDetail(false);
-  if (!keepFilters) max = null;
-  places = []; showSaved = false; tips = null; progress = null; pairing = null;
+  max = null; places = []; showSaved = false; tips = null; progress = null; pairing = null;
   if (!state.from.length) { status = 'empty'; return render(true); }
   const days = list => list.map(d => WEEKDAYS[d - 1]).join(',');
   const query = { from: state.from.join(','), ...range(), trip: state.trip, currency: state.currency, lang, outDays: days(state.outDays), outTakeOff: spanText(state.outOff), outLand: spanText(state.outLand) };
@@ -404,24 +310,7 @@ async function search(keepFilters = false) {
   if (!job.missing.length) { memory.set(key, places.flatMap(p => p.fares)); if (job.done >= job.all) progress = null; }
   if (!airlineJobs.length) { status = 'ready'; render(true); }
   renderProgress();
-  openSharedTrip();
   if (fresh.size > 1 && !guest()) pairUp(mine.signal, key);
-}
-function openSharedTrip() {
-  if (!initialTrip || open || status !== 'ready') return;
-  const want = initialTrip;
-  initialTrip = null;
-  const all = places.flatMap(p => p.fares);
-  const exact = all.find(f => f.to === want.to
-    && (!want.from || f.from === want.from)
-    && (!want.home || (f.home ?? f.from) === want.home)
-    && (!want.out || f.out.departs.slice(0, 16) === want.out)
-    && (!want.back || f.back?.departs.slice(0, 16) === want.back)
-    && (!want.air || airlinesOf(f).join(',') === want.air));
-  const fallback = all.find(f => f.to === want.to);
-  if (exact) openDetail(exact);
-  else if (fallback) { openDetail(fallback); toast(t('tripNotFound')); }
-  else toast(t('tripNotFound'));
 }
 /* The rest of Wizz Air. It takes a few minutes, because Wizz Air allows few requests. */
 const pause = (seconds, signal) => new Promise(done => { const timer = setTimeout(done, seconds * 1000); signal.addEventListener('abort', () => { clearTimeout(timer); done(); }); });
@@ -464,15 +353,13 @@ async function offer(text, yes, no, signal) {
 }
 /** Redraws the list without moving what someone is reading or has focused. */
 function steady(draw) {
-  const box = scroller(), items = () => [...$('list').children];
-  const activeEl = document.activeElement, liFocus = activeEl?.closest?.('#list [data-to]'), focus = liFocus?.dataset.to;
-  const focusKeep = !!activeEl?.classList?.contains('keep');
+  const box = scroller(), items = () => [...$('list').children], focus = document.activeElement?.closest?.('#list [data-to]')?.dataset.to;
   const top = phone.matches ? 0 : $('panel').getBoundingClientRect().top;
   const seen = !open && box.scrollTop > 60 && items().find(li => li.dataset.to && li.getBoundingClientRect().bottom > top), was = seen && seen.getBoundingClientRect().top;
   draw();
   const same = seen && items().find(li => li.dataset.to === seen.dataset.to);
   if (same) box.scrollTop += same.getBoundingClientRect().top - was;
-  if (focus) $('list').querySelector(`[data-to="${focus}"] ${focusKeep ? '.keep' : '.row'}`)?.focus({ preventScroll: true });
+  if (focus) $('list').querySelector(`[data-to="${focus}"] .row`)?.focus({ preventScroll: true });
 }
 /** The open trip may show an earlier price. Bring it up to date once its airport answers. */
 function freshenOpen(from, fares) {
@@ -533,8 +420,6 @@ function labels() {
   $('q').placeholder = t('anywhere');
   $('max').setAttribute('aria-label', t('maxPrice'));
   $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').textContent = t('key'); switchLabel();
-  $('searchDoneTop').textContent = t('done');
-  document.querySelectorAll('a[href^="privacy.html"]').forEach(a => (a.href = 'privacy.html#' + lang));
   chips(); summaries(); whenPop(); tripPop(); timePop();
 }
 function summaries() {
@@ -722,12 +607,7 @@ function chips() {
 }
 function setFrom(list) { state.from = list; chips(); tripPop(); search(); }
 
-let picked = 0, airportDrag = null, pickingAirport = false, blurTimer = null;
-/** Shared normalized search terms so aliases (e.g. Praha / Prague) work in both departure and destination boxes. */
-function airportTerms(code, fallbackCity = '') {
-  const a = airports.get(code);
-  return [...new Set([cityOf(code), fallbackCity, a?.name ?? '', ...(a?.aliases ?? []), code, a ? country(a.country) : ''].filter(Boolean).map(plain))];
-}
+let picked = 0;
 function suggest() {
   const input = $('airport'), box = $('airports'), q = plain(input.value.trim()), home = airports.get(state.from[0]);
   const others = [...airports.values()].filter(a => !state.from.includes(a.code));
@@ -738,10 +618,8 @@ function suggest() {
   const near = q || !home ? [] : others.map(a => [kmBetween(home, a), a]).filter(x => x[0] < 300).sort((a, b) => a[0] - b[0]).slice(0, 5);
   const found = q ? others.map(a => [score(a), a]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name)).slice(0, 30).map(x => x[1]) : near.map(x => x[1]);
   picked = Math.max(0, Math.min(picked, found.length - 1));
-  const items = found.map((a, i) => el('li', {
-    id: 'opt' + i, role: 'option', 'aria-selected': i === picked,
-    onclick: () => { if (!airportDrag?.moved) choose(a); },
-  }, el('strong', {}, a.name), el('span', {}, a.code), el('span', {}, q ? country(a.country) : `${Math.round(near[i][0])} km`)));
+  const items = found.map((a, i) => el('li', { id: 'opt' + i, role: 'option', 'aria-selected': i === picked, onpointerdown: e => { e.preventDefault(); choose(a); } },
+    el('strong', {}, a.name), el('span', {}, a.code), el('span', {}, q ? country(a.country) : `${Math.round(near[i][0])} km`)));
   box.replaceChildren(...(near.length ? [el('li', { className: 'title', role: 'presentation' }, t('nearList', { x: home.name }))] : []), ...items);
   if (q && !found.length) box.append(el('li', { className: 'empty' }, t('noAirport')));
   box.hidden = !box.children.length || document.activeElement !== input;
@@ -750,14 +628,7 @@ function suggest() {
   items[picked]?.scrollIntoView({ block: 'nearest' });
   return found;
 }
-function choose(a) {
-  clearTimeout(blurTimer); pickingAirport = false; airportDrag = null;
-  const input = $('airport');
-  input.value = ''; picked = 0;
-  setFrom([...state.from, a.code]);
-  if (!input.disabled) input.focus({ preventScroll: true });
-  suggest();
-}
+function choose(a) { $('airport').value = ''; picked = 0; setFrom([...state.from, a.code]); suggest(); }
 
 /* ---------- What we know about a place ---------- */
 /** True when the trip ends at a different airport than it began. */
@@ -817,66 +688,12 @@ function labelsFor(fares) {
 /* ---------- List ---------- */
 const tripId = f => [f.from, f.to, f.out.departs.slice(0, 16), f.back?.departs.slice(0, 16) ?? '', f.currency, ...(mixed(f) ? [f.home] : []), ...(airlinesOf(f).join() === 'FR' ? [] : [by(f.out), f.back ? by(f.back) : ''])].join('-');
 const isSaved = f => saved.some(s => tripId(s) === tripId(f));
-const isPastTrip = f => f.out.departs.slice(0, 10) < today;
-function removeSavedByIds(ids) {
-  const drop = new Set(ids);
-  saved = saved.filter(s => !drop.has(tripId(s)));
-  savePlans();
-  for (const id of drop) {
-    picks.delete(id);
-    if (editing === id) editing = null;
-    document.dispatchEvent(new CustomEvent('trips-changed', { detail: id }));
-  }
-}
-function openPlansFull(pendingTrip = null) {
-  const box = $('plansFull');
-  const draw = () => {
-    const past = saved.filter(isPastTrip);
-    const ordered = [...saved].sort((a, b) => Number(isPastTrip(b)) - Number(isPastTrip(a)) || (a.savedAt ?? 0) - (b.savedAt ?? 0));
-    const savePending = () => {
-      if (!pendingTrip || saved.length >= MAX_SAVED || isSaved(pendingTrip)) return false;
-      const id = tripId(pendingTrip);
-      saved = [{ ...pendingTrip, savedAt: Date.now() }, ...saved];
-      savePlans();
-      document.dispatchEvent(new CustomEvent('trips-changed', { detail: null }));
-      checks.set(id, { state: 'ok', price: pendingTrip.price, outPrice: pendingTrip.out.price, backPrice: pendingTrip.back?.price ?? null });
-      return true;
-    };
-    const removeOne = f => {
-      removeSavedByIds([tripId(f)]);
-      const savedNow = savePending();
-      render(); if (open) renderDetail();
-      if (savedNow) { box.close(); toast(t('plansRoomSave')); } else draw();
-    };
-    box.replaceChildren(
-      el('h2', { id: 'plansFullTitle' }, t('plansFullTitle', { max: MAX_SAVED })),
-      el('p', {}, t('plansFullHint', { max: MAX_SAVED })),
-      ...(past.length ? [el('button', { type: 'button', className: 'button', onclick: () => {
-        removeSavedByIds(past.map(tripId));
-        const savedNow = savePending();
-        render(); if (open) renderDetail();
-        if (savedNow) { box.close(); toast(t('plansRoomSave')); } else { toast(t('removedPast', { n: past.length })); draw(); }
-      } }, t('removePast', { n: past.length }))] : []),
-      el('ul', { className: 'cleanList' }, ...ordered.map(f => el('li', {},
-        el('div', {}, el('b', {}, `${cityOf(f.to)} · ${date(f.out.departs)}`),
-          el('small', {}, [isPastTrip(f) ? t('planPast') : '', f.note ? t('planHasNote', { x: String(f.note) }) : '', money(f.price, f.currency)].filter(Boolean).join(' · '))),
-        el('button', { type: 'button', className: 'link', onclick: () => removeOne(f) }, t('planRemove'))))),
-      el('div', { className: 'dialogActions' },
-        el('button', { type: 'button', className: 'button quiet', onclick: () => {
-          box.close(); closeDetail(false); showSaved = true; checkSaved();
-        } }, t('openPlans')),
-        el('button', { type: 'button', className: 'link', onclick: () => box.close() }, t('close'))));
-  };
-  draw();
-  if (!box.open) box.showModal();
-}
 function toggleSave(f) {
   const id = tripId(f), had = isSaved(f);
-  if (!had && saved.length >= MAX_SAVED) return openPlansFull(f);
-  saved = had ? saved.filter(s => tripId(s) !== id) : [{ ...f, savedAt: Date.now() }, ...saved];
-  savePlans();
+  saved = had ? saved.filter(s => tripId(s) !== id) : [{ ...f, savedAt: Date.now() }, ...saved].slice(0, 50);
+  store.set('ss2-saved', saved);
   document.dispatchEvent(new CustomEvent('trips-changed', { detail: had ? id : null }));
-  if (!had) checks.set(id, { state: 'ok', price: f.price, outPrice: f.out.price, backPrice: f.back?.price ?? null });
+  if (!had) checks.set(id, f.price);
   toast(t(had ? 'wasRemoved' : 'wasSaved'));
   render();
   if (open) renderDetail();
@@ -884,14 +701,12 @@ function toggleSave(f) {
 function keepButton(f) {
   const on = isSaved(f);
   const b = el('button', { type: 'button', className: 'keep', 'aria-pressed': String(on), 'aria-label': `${t(on ? 'unsave' : 'save')}: ${cityOf(f.to)}`, onclick: () => toggleSave(f) });
-  b.dataset.day = 'keep';
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h12v17l-6-4.500-6 4.500z"/></svg>';
   return b;
 }
 function matches(p) {
   const f = p.fares[0], q = plain($('q').value.trim());
-  const hit = !q || airportTerms(f.to, f.city).some(term => term.includes(q));
-  return hit && (!$('country').value || f.country === $('country').value) && (!theme || !!facts[f.to]?.themes.includes(theme));
+  return (!q || plain(`${cityOf(f.to)} ${f.city} ${f.to} ${country(f.country)}`).includes(q)) && (!$('country').value || f.country === $('country').value) && (!theme || !!facts[f.to]?.themes.includes(theme));
 }
 const within = f => max == null || f.price <= max;
 const visible = () => { const list = places.filter(p => matches(p) && within(p.fares[0])).sort(order); if (!holdOrder) lastOrder = list.map(p => p.key); return list; };
@@ -907,12 +722,7 @@ function cheapLimit() {
 }
 const legRows = f => el('span', { className: 'legs' }, ...[f.out, f.back].filter(Boolean).flatMap(l => [el('span', {}, date(l.departs)), el('b', {}, `${clock(l.departs)} – ${clock(l.arrives)}`), el('span', {}, duration(l.minutes))]));
 const listItem = (f, ...children) => { const li = el('li', { onmouseenter: () => hover(f.to), onmouseleave: () => hover(null) }, ...children); li.dataset.to = f.to; return li; };
-const headLine = f => {
-  const c = showSaved && isSaved(f) ? checkOf(f) : null;
-  const label = c?.state === 'gone' ? t('goneLeg') : money(c?.state === 'ok' ? c.price : f.price, f.currency);
-  const cls = c?.state === 'gone' ? 'price gonePill' : 'price ' + toneOf(f);
-  return el('span', { className: 'head' }, el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: cls }, label));
-};
+const headLine = f => el('span', { className: 'head' }, el('span', { className: 'place' }, cityOf(f.to)), el('span', { className: 'price ' + toneOf(f) }, money(f.price, f.currency)));
 function row(f, change, label) {
   const gain = split(f) && !showSaved ? Math.min(...(places.find(p => p.key === f.to)?.same ?? []).map(x => x.price)) - f.price : 0;
   const w = weather(f);
@@ -948,32 +758,18 @@ function render(newResults = false) {
   $('budget').hidden = showSaved || !ready;
   $('csv').hidden = showSaved ? !saved.length : !ready;
   $('share').hidden = showSaved;
-  $('savedHead').hidden = !showSaved; $('savedTitle').textContent = t('savedTrips');
-  $('savedCount').textContent = t('plansLimit', { n: saved.length, max: MAX_SAVED });
-  const pastSaved = showSaved ? saved.filter(isPastTrip) : [];
-  const showNotice = showSaved && (saved.length >= MAX_SAVED - 5 || pastSaved.length > 0);
-  $('savedNotice').hidden = !showNotice;
-  if (showNotice) {
-    const msg = saved.length > MAX_SAVED ? t('plansOverLimit', { n: saved.length, max: MAX_SAVED })
-      : saved.length === MAX_SAVED ? t('plansFullHint', { max: MAX_SAVED })
-      : t('plansNearLimit', { n: saved.length, max: MAX_SAVED });
-    $('savedNotice').replaceChildren(el('p', {}, msg), el('div', { className: 'planTools' },
-      ...(pastSaved.length ? [el('button', { type: 'button', className: 'link', onclick: () => { removeSavedByIds(pastSaved.map(tripId)); toast(t('removedPast', { n: pastSaved.length })); render(); } }, t('removePast', { n: pastSaved.length }))] : []),
-      el('button', { type: 'button', className: 'link', onclick: () => openPlansFull(null) }, t('cleanPlans'))));
-  }
+  $('savedTitle').hidden = !showSaved; $('savedTitle').textContent = t('savedTrips');
   if (newResults) {
     const codes = [...new Set(places.map(p => p.fares[0].country))].map(c => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1], locale()));
-    const keep = initialCountry || $('country').value;
-    initialCountry = '';
+    const keep = $('country').value;
     fillSelect($('country'), [['', t('allCountries')], ...codes], codes.some(c => c[0] === keep) ? keep : '');
   }
-  updateToCount();
   renderBudget(); renderProgress(); weekendStrip(); compareBar();
   $('budget').classList.toggle('short', tips != null);
   const known = THEMES.filter(x => places.some(p => facts[p.key]?.themes.includes(x)));
   const at = [...$('themes').children].indexOf(document.activeElement);
   $('themes').replaceChildren(...(known.length ? [el('button', { type: 'button', className: 'ask', 'aria-pressed': String(tips != null), onclick: () => { tips = tips == null ? 0 : null; render(); } }, t('tips')), choice(t('weekends'), isWeekend(), toggleWeekend), ...(hasExtras() ? [choice(t('meetTitle'), false, () => needPremium(openMeet)), choice(t('toursTitle'), false, () => needPremium(openTours))] : []),
-    ...known.map(x => choice(t(x), theme === x, () => { theme = theme === x ? '' : x; if (tips != null) tips = 0; syncUrl(); render(); }))] : []));
+    ...known.map(x => choice(t(x), theme === x, () => { theme = theme === x ? '' : x; if (tips != null) tips = 0; render(); }))] : []));
   $('themes').children[at]?.focus({ preventScroll: true });
   const list = $('list'), field = document.activeElement?.dataset?.plan;
   if (showSaved) {
@@ -982,7 +778,7 @@ function render(newResults = false) {
   } else if (status === 'loading') {
     list.replaceChildren(waitingCard(), ...Array.from({ length: 3 }, () => el('li', { className: 'skeleton' })));
   } else if (status === 'empty') {
-    list.replaceChildren(note('noFrom', 'noFromHint', 'chooseDeparture', openDeparturePicker));
+    list.replaceChildren(note('noFrom', 'noFromHint'));
   } else if (status === 'busy' && guest()) {
     list.replaceChildren(loginCard('guestLimit', search));
   } else if (status !== 'ready') {
@@ -994,7 +790,7 @@ function render(newResults = false) {
       ...(visible().length > 3 ? [el('li', { className: 'note' }, el('button', { type: 'button', className: 'button quiet', onclick: () => { tips++; render(); scroller().scrollTop = listTop(); } }, t('more')))] : []));
   } else {
     const shown = visible(), marked = labelsFor(shown.map(p => p.fares[0]));
-    list.replaceChildren(...(shown.length ? withLogin(shown.map(p => row(p.fares[0], null, marked.get(p.key)))) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; theme = ''; tips = null; summaries(); syncUrl(); render(); })]));
+    list.replaceChildren(...(shown.length ? withLogin(shown.map(p => row(p.fares[0], null, marked.get(p.key)))) : [note('noneFilter', 'noneFilterHint', 'clear', () => { max = null; $('q').value = ''; $('country').value = ''; theme = ''; tips = null; summaries(); render(); })]));
   }
   drawMap();
 }
@@ -1016,72 +812,31 @@ function renderBudget() {
 }
 
 /* ---------- Saved trips: is the price still the same? ---------- */
-const checkOf = f => checks.get(tripId(f));
-function describeCheck(f, withRetry = false) {
-  const id = tripId(f), c = checks.get(id);
-  if (!c) return el('span', { className: 'change' }, t('checking'));
-  if (c.state === 'error') {
-    const key = c.reason === 'paused' ? 'checkPausedCarrier' : c.reason === 'busy' ? 'checkBusyCarrier' : 'checkFailedCarrier';
-    const text = t(key, { x: AIRLINES[c.carrier] ?? c.carrier ?? '', p: money(f.price, f.currency) });
-    return el('span', { className: 'change warn' }, text, withRetry ? el('button', { type: 'button', className: 'link inlineRetry', 'data-day': 'recheck', onclick: e => { e.stopPropagation(); checkSaved([id]); } }, t('recheck')) : null);
-  }
-  if (c.state === 'gone') {
-    const who = (c.carriers ?? []).map(a => AIRLINES[a] ?? a).join(' + ') || airlineNames(f);
-    const reason = c.reason === 'past' ? t('gonePast')
-      : c.outGone && !c.backGone && f.back ? t('goneOut', { x: AIRLINES[by(f.out)] })
-      : c.backGone && !c.outGone && f.back ? t('goneBack', { x: AIRLINES[by(f.back)] })
-      : t('goneDesc', { x: who });
-    return el('span', { className: 'change gone' }, `${t('gone')}. ${reason}`);
-  }
-  const diff = c.price - f.price;
+function priceChange(f) {
+  const id = tripId(f);
+  if (!checks.has(id)) return el('span', { className: 'change' }, t('checking'));
+  const price = checks.get(id);
+  if (price === undefined) return el('span', { className: 'change' }, t('failed'));
+  if (price === null) return el('span', { className: 'change gone' }, t('gone'));
+  const diff = price - f.price;
   if (Math.abs(diff) < 0.01) return el('span', { className: 'change' }, t('same'));
-  return el('span', { className: 'change ' + (diff < 0 ? 'cheaper' : 'dearer') }, `${money(c.price, f.currency)}. ${t(diff < 0 ? 'cheaper' : 'dearer', { p: money(Math.abs(diff), f.currency) })} (${t('savedAt', { p: money(f.price, f.currency) })})`);
+  return el('span', { className: 'change ' + (diff < 0 ? 'cheaper' : 'dearer') }, `${money(price, f.currency)}. ${t(diff < 0 ? 'cheaper' : 'dearer', { p: money(Math.abs(diff), f.currency) })}`);
 }
-function priceChange(f) { return describeCheck(f, true); }
-async function checkSaved(onlyIds = null) {
-  const targets = onlyIds ? saved.filter(f => onlyIds.includes(tripId(f))) : saved;
-  if (!onlyIds) checks = new Map();
-  else for (const id of onlyIds) checks.delete(id);
+async function checkSaved() {
+  checks = new Map();
   render();
-  if (open && showSaved) renderDetail();
   if (guest()) return;
-  const checkLeg = async (from, to, leg, currency, back) => {
-    if (leg.departs.slice(0, 10) < today) return { state: 'gone', reason: 'past', carrier: by(leg) };
-    try {
-      // Ask only the saved leg's carrier so an outage at the other airline never looks like a sold-out flight.
-      const list = await ask('flights', { from, to, date: leg.departs.slice(0, 10), back, currency, airlines: by(leg) });
-      const found = list.find(x => by(x) === by(leg) && x.departs.slice(0, 16) === leg.departs.slice(0, 16));
-      return found?.price != null ? { state: 'ok', price: found.price, carrier: by(leg) } : { state: 'gone', reason: 'missing', carrier: by(leg) };
-    } catch (e) {
-      return { state: 'error', reason: e.status === 503 ? 'paused' : e.status === 429 ? 'busy' : 'failed', carrier: by(leg) };
-    }
+  const flightPrice = async (from, to, leg, currency, back) => {
+    if (leg.departs.slice(0, 10) < today) return null;
+    return (await flightsOn(from, to, leg.departs.slice(0, 10), currency, back)).find(x => by(x) === by(leg) && x.departs.slice(0, 16) === leg.departs.slice(0, 16))?.price ?? null;
   };
-  await Promise.all(targets.map(async f => {
-    const id = tripId(f);
-    const outRes = await checkLeg(f.from, f.to, f.out, f.currency, false);
-    const backRes = f.back ? await checkLeg(f.to, f.home ?? f.from, f.back, f.currency, true) : { state: 'ok', price: 0, carrier: null };
-    if (checks.has(id)) return;
-    let result;
-    if (outRes.state === 'error' || backRes.state === 'error') {
-      const err = outRes.state === 'error' ? outRes : backRes;
-      result = {
-        state: 'error', reason: err.reason, carrier: err.carrier,
-        outPrice: outRes.state === 'ok' ? outRes.price : null,
-        backPrice: f.back && backRes.state === 'ok' ? backRes.price : null,
-        outGone: outRes.state === 'gone', backGone: backRes.state === 'gone',
-      };
-    } else if (outRes.state === 'gone' || backRes.state === 'gone') {
-      result = {
-        state: 'gone', reason: outRes.reason === 'past' || backRes.reason === 'past' ? 'past' : 'missing',
-        outGone: outRes.state === 'gone', backGone: backRes.state === 'gone',
-        outPrice: outRes.state === 'ok' ? outRes.price : null,
-        backPrice: f.back && backRes.state === 'ok' ? backRes.price : null,
-        carriers: [...new Set([outRes.state === 'gone' ? outRes.carrier : null, backRes.state === 'gone' ? backRes.carrier : null].filter(Boolean))],
-      };
-    } else {
-      result = { state: 'ok', price: outRes.price + backRes.price, outPrice: outRes.price, backPrice: f.back ? backRes.price : null };
-    }
-    checks.set(id, result);
+  await Promise.all(saved.map(async f => {
+    let price;
+    try {
+      const legs = await Promise.all([flightPrice(f.from, f.to, f.out, f.currency, false), f.back ? flightPrice(f.to, f.home ?? f.from, f.back, f.currency, true) : 0]);
+      price = legs.includes(null) ? null : legs[0] + legs[1];
+    } catch { price = undefined; }
+    checks.set(tripId(f), price);
   }));
   if (showSaved) render();
   if (open && showSaved) renderDetail();
@@ -1089,23 +844,19 @@ async function checkSaved(onlyIds = null) {
 
 /* ---------- Plans: a note, other costs and a comparison ---------- */
 const COMPARE = 3;
-/** Today's price where verified, null when confirmed unavailable, otherwise the saved price. */
-const priceNow = f => {
-  const c = checkOf(f);
-  if (c?.state === 'ok') return c.price;
-  if (c?.state === 'gone') return null;
-  return f.price;
-};
+let picks = new Set(), editing = null;                 // trip ids ticked for comparing, and the one whose note is open
+/** Today's price where we know it, otherwise the one from when it was saved. */
+const priceNow = f => checks.get(tripId(f)) ?? f.price;
 const extraOf = f => (Number(f.extra) > 0 ? Number(f.extra) : 0);
 const picked3 = () => saved.filter(f => picks.has(tripId(f)));
 function editPlan(id, change) {
   const f = saved.find(s => tripId(s) === id);
   if (!f) return;
   Object.assign(f, change, { editedAt: Date.now() });
-  savePlans();
+  store.set('ss2-saved', saved);
 }
 function planRow(f) {
-  const id = tripId(f), c = checkOf(f), li = row(f, guest() ? null : priceChange(f)), full = picks.size >= COMPARE && !picks.has(id);
+  const id = tripId(f), li = row(f, guest() ? null : priceChange(f)), full = picks.size >= COMPARE && !picks.has(id);
   const tick = el('input', { type: 'checkbox', checked: picks.has(id), disabled: full, onchange: () => { if (!picks.delete(id)) picks.add(id); render(); } });
   tick.dataset.plan = 'tick' + id;
   const pen = el('button', { type: 'button', className: 'link', 'aria-expanded': String(editing === id), onclick: () => { editing = editing === id ? null : id; render(); } }, t(editing === id ? 'planDone' : 'planEdit'));
@@ -1117,7 +868,7 @@ function planRow(f) {
     const cost = el('input', { type: 'number', min: 0, max: 99999, step: 'any', inputMode: 'decimal', value: extraOf(f) || '', oninput: e => editPlan(id, { extra: Math.min(99999, Math.max(0, Number(e.target.value) || 0)) }), onchange: sent });
     name.dataset.plan = 'name' + id; cost.dataset.plan = 'cost' + id;
     box.append(el('form', { onsubmit: e => { e.preventDefault(); editing = null; render(); } }, el('label', {}, t('planNote'), name), el('label', {}, `${t('planExtra')}, ${f.currency}`, cost), el('button', { type: 'submit', hidden: true })));
-  } else if (f.note || extraOf(f)) box.append(el('p', {}, f.note ? el('b', {}, String(f.note)) : null, extraOf(f) && c?.state !== 'gone' ? el('span', {}, t('planTotal', { p: money(priceNow(f) + extraOf(f), f.currency) })) : null));
+  } else if (f.note || extraOf(f)) box.append(el('p', {}, f.note ? el('b', {}, String(f.note)) : null, extraOf(f) && checks.get(id) !== null ? el('span', {}, t('planTotal', { p: money(priceNow(f) + extraOf(f), f.currency) })) : null));
   box.append(el('div', { className: 'planTools' }, ...(saved.length > 1 ? [el('label', { className: 'tick' + (full ? ' off' : '') }, tick, t('compare'))] : []), pen));
   li.append(box);
   return li;
@@ -1130,19 +881,13 @@ function compareBar() {
   if (!box.hidden) box.replaceChildren(n < 2 ? el('p', {}, t('compareMore')) : el('button', { type: 'button', className: 'button', onclick: openCompare }, t('compareNow', { n })));
 }
 function openCompare() {
-  const trips = picked3(), sold = f => checkOf(f)?.state === 'gone', total = f => (sold(f) ? null : priceNow(f) + extraOf(f)), box = $('compare');
+  const trips = picked3(), sold = f => checks.get(tripId(f)) === null, total = f => (sold(f) ? null : priceNow(f) + extraOf(f)), box = $('compare');
   const alike = new Set(trips.map(f => f.currency)).size === 1;
   const least = (value, on = true) => { const all = trips.map(value).filter(v => v != null), low = Math.min(...all); return on && all.length > 1 && Math.max(...all) > low ? low : null; };
   const line = (label, show, value, best) => (trips.some(f => show(f)) ? el('tr', {}, el('th', { scope: 'row' }, label), ...trips.map(f => el('td', { className: best != null && value(f) === best ? 'best' : '' }, show(f) || '–'))) : null);
   const leg = l => (l ? el('span', {}, date(l.departs), el('br'), `${clock(l.departs)} – ${clock(l.arrives)}`) : null);
   const air = f => ([f.out, f.back].some(l => l && l.minutes == null) ? null : f.out.minutes + (f.back?.minutes ?? 0));
-  const price = f => {
-    const c = checkOf(f);
-    if (c?.state === 'gone') return t('gone');
-    const main = money(priceNow(f), f.currency);
-    if (c?.state === 'ok' && Math.abs(c.price - f.price) >= 0.01) return el('span', {}, main, el('br'), el('small', {}, t('savedAt', { p: money(f.price, f.currency) })));
-    return main;
-  }, extras = trips.some(extraOf);
+  const price = f => (sold(f) ? t('gone') : money(priceNow(f), f.currency)), extras = trips.some(extraOf);
   box.replaceChildren(el('h2', { id: 'compareTitle' }, t('compareTitle')),
     el('div', { className: 'tableWrap' }, el('table', {},
       el('thead', {}, el('tr', {}, el('td'), ...trips.map(f => el('th', { scope: 'col' }, photo(f.to, true), el('button', { type: 'button', className: 'link', onclick: () => { box.close(); openDetail(f); } }, cityOf(f.to)), el('small', {}, String(f.note || t('fromAirport', { x: cityOf(f.from) }))))))),
@@ -1177,7 +922,7 @@ function services(f) {
   const stay = new URLSearchParams({ ss: `${city}, ${land}`, ...(last > first ? { checkin: first, checkout: last } : {}), group_adults: 1, no_rooms: 1, lang });
   const todo = new URLSearchParams({ q: city, date_from: landed, ...(last ? { date_to: last } : {}) });
   const link = (key, url, icon) => {
-    const partner = PARTNERS[key], a = el('a', { href: partner ? partner.replace('{url}', encodeURIComponent(url)) : url, target: '_blank', rel: partner ? 'sponsored noopener' : 'noopener', 'data-day': 'svc-' + key });
+    const partner = PARTNERS[key], a = el('a', { href: partner ? partner.replace('{url}', encodeURIComponent(url)) : url, target: '_blank', rel: partner ? 'sponsored noopener' : 'noopener' });
     a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`;
     a.append(el('span', {}, el('b', {}, t('svc_' + key)), el('small', {}, t('svc_' + key + 'Hint', { c: country(f.country), d: last > first ? `${date(first)} – ${date(last)}` : date(first) }))));
     return a;
@@ -1197,8 +942,8 @@ async function loadPremium() {
   render(); if (open) renderDetail();
 }
 async function send(path, body) {
-  await ensureAwake();
-  const r = await fetchWithTimeout(`${SERVER}api/premium/${path}?lang=${lang}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}) }, body: JSON.stringify(body ?? {}) }, 25000);
+  await awake;
+  const r = await fetch(`${SERVER}api/premium/${path}?lang=${lang}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}) }, body: JSON.stringify(body ?? {}) });
   if (r.status === 401) dropSession();
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
@@ -1312,7 +1057,7 @@ function lengthBox() {
   const f = open.trip;
   if (!hasExtras() || !open.backMonth || mixed(f)) return null;
   const key = lengthKey(f), found = lengths.get(key), box = el('section', { className: 'year' }, el('h3', {}, t('staysTitle'), el('span', { className: 'tag' }, 'Premium')));
-  if (!lengths.has(key)) { box.append(el('p', {}, t('staysHint', { m: monthName(f.out.departs.slice(0, 7)) })), el('button', { type: 'button', className: 'button quiet', 'data-day': 'staysGo', onclick: () => needPremium(() => loadLengths(f)) }, t('staysGo'))); return box; }
+  if (!lengths.has(key)) { box.append(el('p', {}, t('staysHint', { m: monthName(f.out.departs.slice(0, 7)) })), el('button', { type: 'button', className: 'button quiet', onclick: () => needPremium(() => loadLengths(f)) }, t('staysGo'))); return box; }
   const scale = priceScale((found ?? []).map(x => x.price));
   box.append(el('p', {}, t('staysNights', { m: monthName(f.out.departs.slice(0, 7)) })), el('div', { className: 'yearGrid nights' }, ...Array.from({ length: 14 }, (_, i) => {
     const x = found?.find(x => x.nights === i + 1);
@@ -1346,7 +1091,7 @@ function yearBox() {
   const f = open.trip;
   if (!hasExtras() || !open.backMonth || mixed(f)) return null;
   const y = years.get(yearKey(f)), box = el('section', { className: 'year' }, el('h3', {}, t('yearTitle'), el('span', { className: 'tag' }, 'Premium')));
-  if (!y) { box.append(el('p', {}, t('yearHint')), el('button', { type: 'button', className: 'button quiet', 'data-day': 'yearGo', onclick: () => needPremium(() => loadYear(f)) }, t('yearGo'))); return box; }
+  if (!y) { box.append(el('p', {}, t('yearHint')), el('button', { type: 'button', className: 'button quiet', onclick: () => needPremium(() => loadYear(f)) }, t('yearGo'))); return box; }
   const prices = Object.values(y.found).filter(Boolean).map(x => x.price).sort((a, b) => a - b), scale = priceScale(prices);
   box.append(el('div', { className: 'yearGrid' }, ...y.months.map(m => {
     const x = y.found[m], waiting = !(m in y.found);
@@ -1432,7 +1177,7 @@ function pairTable() {
   return el('div', { className: 'pairs' }, el('table', {},
     el('thead', {}, el('tr', {}, el('td', {}), el('th', { colSpan: cols.length, scope: 'colgroup' }, t('backTo'))), el('tr', {}, el('th', { scope: 'col' }, t('alsoFrom')), ...cols.map(c => el('th', { scope: 'col' }, cityOf(c))))),
     el('tbody', {}, ...rows.map(a => el('tr', {}, el('th', { scope: 'row' }, cityOf(a)), ...cols.map(b => cell(a, b)))))),
-    open.pairsFailed ? el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', 'data-day': 'retryPairs', onclick: () => { open.pairsFailed = false; renderDetail(); loadPairs(place); } }, t('retry'))) : null);
+    open.pairsFailed ? el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', onclick: () => { open.pairsFailed = false; renderDetail(); loadPairs(place); } }, t('retry'))) : null);
 }
 function closeDetail(redraw = true) {
   if (!open) return;
@@ -1454,11 +1199,10 @@ async function loadMonths() {
   const monthOf = side => (side === 'out' ? mine.outMonth : mine.backMonth);
   await Promise.all(['out', 'back'].flatMap(side => {
     const month = monthOf(side), [from, to] = ends(mine.trip, side), on = mine.trip[side]?.departs.slice(0, 10), jobs = [];
-    const after = side === 'back' && mine.trip.out?.arrives ? mine.trip.out.arrives.slice(0, 16) : '';
-    if (month && (mine.days[side]?.month !== month || (mine.days[side]?.after ?? '') !== after)) jobs.push((async () => {
+    if (month && mine.days[side]?.month !== month) jobs.push((async () => {
       let days = null;
-      try { days = await ask('calendar', { from, to, back: side === 'back', month, currency: mine.trip.currency, ...(after ? { after } : {}), ...limits(side) }); } catch { /* shown as failed */ }
-      if (open === mine && month === monthOf(side) && (side !== 'back' || (mine.trip.out?.arrives?.slice(0, 16) ?? '') === after)) { mine.days[side] = { month, after, days }; renderDetail(); }
+      try { days = await ask('calendar', { from, to, back: side === 'back', month, currency: mine.trip.currency, ...limits(side) }); } catch { /* shown as failed */ }
+      if (open === mine && month === monthOf(side)) { mine.days[side] = { month, days }; renderDetail(); }
     })());
     if (on && mine.flights[side]?.on !== on) jobs.push((async () => {
       let list = [];
@@ -1472,8 +1216,7 @@ const middle = list => { const s = [...list].sort((a, b) => a - b), m = s.length
 /** Compares a trip with a middling day of the same month on the same route. It says nothing when too few days are on sale. */
 function verdict() {
   const f = open.trip, sides = open.backMonth ? ['out', 'back'] : ['out'];
-  const c = showSaved && isSaved(f) ? checkOf(f) : null;
-  if (showSaved && isSaved(f) && (c?.state !== 'ok' || Math.abs(c.price - f.price) >= 0.01)) return null;     // an old or unverified price says nothing about today
+  if (isSaved(f) && showSaved && !(Math.abs((checks.get(tripId(f)) ?? 1e9) - f.price) < 0.01)) return null;     // an old price says nothing about today
   let usual = 0;
   for (const side of sides) {
     const month = f[side]?.departs.slice(0, 7), data = open.days[side];
@@ -1490,13 +1233,10 @@ function pickFlight(side, d) {
   const leg = { departs: d.departs, arrives: d.arrives, price: d.price, minutes: d.minutes ?? open.trip[side]?.minutes ?? null, flight: d.number ?? '', airline: by(d), exact: d.exact ?? true, charged: d.charged ?? null };
   if (leg.minutes != null && !d.minutes && by(d) !== by(open.trip[side] ?? d)) leg.minutes = null;
   const { note: _, extra: __, editedAt: ___, ...same } = open.trip, next = { ...same, [side]: leg };     // a different trip gets its own note
-  if (side === 'out' && open.backMonth) {
-    const arrMonth = d.arrives.slice(0, 7);
-    if (open.backMonth < arrMonth) open.backMonth = arrMonth;
-    if (!next.back || next.back.departs.slice(0, 16) <= d.arrives.slice(0, 16)) {
-      next.back = null;                                  // the flight back would leave before you land
-      open.side = 'back';
-    }
+  if (side === 'out' && open.backMonth && (!next.back || next.back.departs <= d.arrives)) {
+    next.back = null;                                  // the flight back would leave before you land
+    open.side = 'back';
+    if (open.backMonth < d.departs.slice(0, 7)) open.backMonth = d.departs.slice(0, 7);
   }
   next.price = next.out.price + (next.back?.price ?? 0);
   next.nights = next.back ? nightsBetween(next.out.departs, next.back.departs) : null;
@@ -1509,7 +1249,7 @@ function flightList(side) {
   if (!chosen || data?.on !== chosen.departs.slice(0, 10) || data.list.length < 2) return [];
   const fits = (key, at) => { const v = state[key], m = Number(at.slice(11, 13)) * 60 + Number(at.slice(14, 16)); return showSaved || !v || (m >= v[0] && m <= v[1]); };
   return [el('div', { className: 'flights', role: 'group', 'aria-label': t('flightsOn', { x: date(data.on) }) }, ...data.list.map(f => {
-    const early = side === 'back' && f.departs.slice(0, 16) <= open.trip.out.arrives.slice(0, 16), inTime = fits(side + 'Off', f.departs) && fits(side + 'Land', f.arrives);
+    const early = side === 'back' && f.departs <= open.trip.out.arrives, inTime = fits(side + 'Off', f.departs) && fits(side + 'Land', f.arrives);
     const b = el('button', { type: 'button', disabled: f.price == null || early, 'aria-pressed': String(f.departs === chosen.departs && by(f) === by(chosen)), onclick: () => pickFlight(side, f) },
       el('b', {}, `${clock(f.departs)} – ${clock(f.arrives)}`), el('b', {}, f.price == null ? t('soldOut') : f.exact === false ? t('fromPrice', { p: money(f.price, open.trip.currency) }) : money(f.price, open.trip.currency)),
       el('small', {}, duration(f.minutes) + (inTime ? '' : `, ${t('outside').toLowerCase()}`)), el('small', {}, f.number));
@@ -1518,11 +1258,9 @@ function flightList(side) {
   }))];
 }
 function monthGrid(side) {
-  const month = side === 'out' ? open.outMonth : open.backMonth, data = open.days[side];
-  const after = side === 'back' && open.trip.out?.arrives ? open.trip.out.arrives.slice(0, 16) : '';
-  const busy = data?.month !== month || (data?.after ?? '') !== after;
-  const chosen = open.trip[side]?.departs.slice(0, 10), first = side === 'back' ? open.trip.out.arrives.slice(0, 10) : today;
-  const days = new Map((busy ? [] : data.days ?? []).filter(d => side === 'out' || d.departs.slice(0, 16) > after).map(d => [d.date, d]));
+  const month = side === 'out' ? open.outMonth : open.backMonth, data = open.days[side], busy = data?.month !== month;
+  const chosen = open.trip[side]?.departs.slice(0, 10), first = side === 'back' ? open.trip.out.departs.slice(0, 10) : today;
+  const days = new Map((busy ? [] : data.days ?? []).filter(d => side === 'out' || d.departs > open.trip.out.arrives).map(d => [d.date, d]));
   const usable = [...days.values()].filter(d => d.date >= first).map(d => d.price).sort((a, b) => a - b);
   const scale = priceScale(usable);
   const go = n => { open[side === 'out' ? 'outMonth' : 'backMonth'] = addMonths(month, n); renderDetail(); loadMonths(); };
@@ -1542,7 +1280,7 @@ function monthGrid(side) {
     el('button', { type: 'button', 'aria-label': t('prevMonth'), disabled: month <= first.slice(0, 7), onclick: () => go(-1), 'data-day': side + 'prev' }, '‹'),
     el('span', {}, monthName(month)),
     el('button', { type: 'button', 'aria-label': t('nextMonth'), disabled: month >= LAST_MONTH, onclick: () => go(1), 'data-day': side + 'next' }, '›')), grid];
-  if (!busy && !data.days) box.push(el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', 'data-day': 'retry' + side, onclick: () => { open.days[side] = null; renderDetail(); loadMonths(); } }, t('retry'))));
+  if (!busy && !data.days) box.push(el('p', {}, t('failed') + '. ', el('button', { type: 'button', className: 'link', onclick: () => { open.days[side] = null; renderDetail(); loadMonths(); } }, t('retry'))));
   else if (!busy && !usable.length) box.push(el('p', {}, t(!showSaved && (state[side + 'Off'] || state[side + 'Land']) ? 'noTimes' : 'noDays')));
   return box;
 }
@@ -1558,78 +1296,38 @@ function bookingLink(f, side) {
     isConnectedFlight: false, discount: 0, isReturn: !!back, promoCode: '', originIata: from, destinationIata: to,
   });
 }
-function shareBase() { return location.origin + location.pathname; }
-async function shareLink(url, title, text) {
-  if (navigator.share) {
-    try { await navigator.share({ title, text, url }); return; }
-    catch (e) { if (e?.name === 'AbortError') return; }
-  }
-  navigator.clipboard.writeText(url).then(() => toast(t('copied')), () => toast(t('copyFailed')));
-}
-function shareFlight(f) {
-  const url = shareBase() + toLink({
-    to: f.to, tFrom: f.from, tHome: mixed(f) ? f.home : '',
-    tOut: f.out.departs.slice(0, 16), tBack: f.back?.departs.slice(0, 16) ?? '', tAir: airlinesOf(f).join(','),
-  }, true);
-  const dates = f.back ? `${date(f.out.departs)} – ${date(f.back.departs)}` : date(f.out.departs);
-  const shownPrice = showSaved && isSaved(f) && priceNow(f) != null ? priceNow(f) : f.price;
-  const text = t('shareTripText', { a: cityOf(f.from), b: cityOf(f.to), d: dates, p: money(shownPrice, f.currency), x: airlineNames(f) });
-  shareLink(url, `${cityOf(f.from)} → ${cityOf(f.to)}`, text);
-}
 function renderDetail() {
   const f = open.trip, isReturn = !!open.backMonth, complete = !isReturn || f.back, side = isReturn ? open.side : 'out';
-  const inside = $('detail').contains(document.activeElement), active = inside ? document.activeElement?.dataset?.day : null;
-  const w = weather(f), about = facts[f.to];
-  const savedCheck = showSaved && isSaved(f) ? checkOf(f) : null;
-  const legNow = key => (savedCheck ? (key === 'out' ? savedCheck.outPrice : savedCheck.backPrice) : null);
-  const legGone = key => !!savedCheck && (key === 'out' ? savedCheck.outGone : savedCheck.backGone);
+  const active = document.activeElement?.dataset?.day, w = weather(f), about = facts[f.to];
   const tab = key => {
-    const leg = f[key], [a, b] = ends(f, key), nowLegPrice = legNow(key), goneHere = legGone(key);
-    const node = el(isReturn ? 'button' : 'div', { className: 'tab' + (key === 'back' && mixed(f) ? ' diff' : ''), ...(isReturn ? { type: 'button', 'aria-pressed': String(side === key), onclick: () => { open.side = key; renderDetail(); } } : {}) },
-      el('strong', { className: 'routeCodes' }, `${a} → ${b}`),
-      el('small', { className: 'routeNames' }, `${cityOf(a)} – ${cityOf(b)}`),
-      ...(key === 'back' && mixed(f) ? [el('span', { className: 'tag diffHome' }, t('differentReturn'))] : []),
-      ...(leg ? [el('b', {}, `${clock(leg.departs)} – ${clock(leg.arrives)}`),
-        el('span', {}, `${date(leg.departs)}, ${goneHere ? t('goneLeg') : money(nowLegPrice ?? leg.price, f.currency)}`),
-        ...(nowLegPrice != null && Math.abs(nowLegPrice - leg.price) >= 0.01 ? [el('span', { className: 'wasPrice' }, t('savedAt', { p: money(leg.price, f.currency) }))] : []),
-        badge(by(leg))] : [el('b', {}, t('pickBack'))]));
+    const leg = f[key], [a, b] = ends(f, key);
+    const node = el(isReturn ? 'button' : 'div', { className: 'tab', ...(isReturn ? { type: 'button', 'aria-pressed': String(side === key), onclick: () => { open.side = key; renderDetail(); } } : {}) },
+      el('small', {}, `${cityOf(a)} – ${cityOf(b)}`),
+      ...(leg ? [el('b', {}, `${clock(leg.departs)} – ${clock(leg.arrives)}`), el('span', {}, `${date(leg.departs)}, ${money(leg.price, f.currency)}`), badge(by(leg))] : [el('b', {}, t('pickBack'))]));
     node.dataset.day = 'tab' + key;
     return node;
   };
-  const link = (key, at) => el('a', { className: 'button', href: bookingLink(f, at), target: '_blank', rel: 'noopener', 'data-day': at ? 'book' + at : 'book' }, t(key, { x: AIRLINES[by(f[at ?? 'out'])] }));
-  const shareBtn = el('button', { type: 'button', className: 'shareBtn', 'aria-label': t('shareTrip'), 'data-day': 'shareTrip', onclick: () => shareFlight(f) });
-  shareBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>';
+  const link = (key, at) => el('a', { className: 'button', href: bookingLink(f, at), target: '_blank', rel: 'noopener' }, t(key, { x: AIRLINES[by(f[at ?? 'out'])] }));
   const legs = [f.out, f.back].filter(Boolean), charged = legs.map(l => l.charged).filter(Boolean);
   const terms = [t(split(f) ? 'mixedNote' : 'bagNote'), legs.some(l => l.exact === false) ? t('dayPrice') : '', charged.length ? t('chargedIn', { x: [...new Set(charged)].join(' + ') }) : ''].filter(Boolean).join(' ');
-  const sumPrice = savedCheck?.state === 'ok' ? savedCheck.price : f.price;
-  const priceChanged = savedCheck?.state === 'ok' && Math.abs(savedCheck.price - f.price) >= 0.01;
-  const sumLeft = !complete ? el('div', {}, t('chooseBoth'))
-    : savedCheck?.state === 'gone' ? el('div', {}, el('strong', { className: 'goneText' }, t('gone')), el('small', {}, t('savedAt', { p: money(f.price, f.currency) })), describeCheck(f, false))
-    : savedCheck?.state === 'error' ? el('div', {}, el('small', {}, t('savedAt', { p: money(f.price, f.currency) })), el('strong', {}, money(f.price, f.currency)), describeCheck(f, true))
-    : el('div', {}, el('small', {}, t('total') + (f.back ? `, ${nights(f.nights)}` : '')), el('strong', {}, money(sumPrice, f.currency)),
-      priceChanged ? el('small', { className: 'wasPrice' }, t('savedAt', { p: money(f.price, f.currency) })) : null, verdict());
   $('detail').replaceChildren(...[
-    el('header', { className: 'hero' }, photo(f.to),
-      el('button', { type: 'button', className: 'return', 'data-day': 'return', onclick: () => closeDetail() }, t(showSaved ? 'savedTrips' : tips != null ? 'tipsTitle' : 'back')),
-      complete ? el('div', { className: 'heroActions' }, shareBtn, keepButton(f)) : null),
+    el('header', { className: 'hero' }, photo(f.to), el('button', { type: 'button', className: 'return', onclick: () => closeDetail() }, t(showSaved ? 'savedTrips' : tips != null ? 'tipsTitle' : 'back')), complete ? keepButton(f) : null,
+      null),
     el('div', { className: 'where' }, el('h2', {}, cityOf(f.to)), el('p', {}, badges(f), `${country(f.country)}, ${f.km.toLocaleString(locale())} km`)),
     el('dl', { className: 'facts' },
       ...(w ? [el('div', {}, el('dt', {}, `${t('weather')}, ${monthName(f.out.departs.slice(0, 7)).replace(/ \d{4}$/, '')}`), el('dd', {}, t('high', { t: w.high })), el('dd', {}, t('rain', { n: w.rain })))] : []),
       ...(f.back ? [el('div', {}, el('dt', {}, t('stay')), el('dd', {}, stayText(f)), el('dd', {}, nights(f.nights)))] : [])),
     open.pairs ? pairTable() : open.options.length > 1 ? el('div', { className: 'origins' }, t('alsoFrom'), ...open.options.map(o =>
-      el('button', { type: 'button', 'data-day': `origin:${o.from}:${airlinesOf(o).join('')}`, 'aria-pressed': String(o.from === f.from && airlineNames(o) === airlineNames(f)), onclick: () => openDetail(o) }, badges(o), `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
+      el('button', { type: 'button', 'aria-pressed': String(o.from === f.from && airlineNames(o) === airlineNames(f)), onclick: () => openDetail(o) }, badges(o), `${cityOf(o.from)} ${money(o.price, o.currency)}`))) : null,
     el('div', { className: 'tabs', role: 'group' }, tab('out'), isReturn ? tab('back') : null),
     ...(guest() ? [el('div', { className: 'login' }, ...loginCard('fullTrip', () => { if (open) { renderDetail(); loadMonths(); } }).children)] : [...monthGrid(side), ...flightList(side)]),
     yearBox(), lengthBox(), complete ? services(f) : null,
     complete ? el('p', { className: 'terms' }, terms) : null,
-    about?.photo ? el('p', { className: 'credit' }, el('a', { href: about.source, target: '_blank', rel: 'noopener', 'data-day': 'credit' }, t('photoBy', { x: about.by }))) : null,
-    el('div', { className: 'sum' + (split(f) ? ' both' : '') }, sumLeft,
+    about?.photo ? el('p', { className: 'credit' }, el('a', { href: about.source, target: '_blank', rel: 'noopener' }, t('photoBy', { x: about.by }))) : null,
+    el('div', { className: 'sum' + (split(f) ? ' both' : '') },
+      complete ? el('div', {}, el('small', {}, t('total') + (f.back ? `, ${nights(f.nights)}` : '')), el('strong', {}, money(f.price, f.currency)), verdict()) : el('div', {}, t('chooseBoth')),
       ...(!complete ? [] : split(f) ? [el('div', { className: 'pair' }, link('bookOut', 'out'), link('bookBack', 'back'))] : [link('book')]))].filter(Boolean));
-  if (active) {
-    const again = $('detail').querySelector(`[data-day="${active}"]`);
-    if (again && !again.disabled) again.focus({ preventScroll: true });
-    else $('detail').querySelector('.return')?.focus({ preventScroll: true });
-  }
+  if (active) $('detail').querySelector(`[data-day="${active}"]`)?.focus({ preventScroll: true });
 }
 
 /* ---------- Map ---------- */
@@ -1672,8 +1370,7 @@ function startMap() {
     .addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>');
   lines = L.layerGroup().addTo(map);
   marks = L.layerGroup().addTo(map);
-  map.on('zoomend', () => { closeCluster(); drawMap(); });
-  map.on('click', closeCluster);
+  map.on('zoomend', drawMap);
 }
 function mapLanguage() {
   if (!map) return;
@@ -1702,32 +1399,14 @@ function mapKey(fares, scale) {
   box.replaceChildren(...(scale && fares.length > 2 ? [el('span', { className: 'shades' }, money(scale.low, fares[0].currency, true), el('span', { className: 'steps' }, ...Array.from({ length: STEPS }, (_, i) => el('i', { className: 'p' + i }))), money(scale.high, fares[0].currency, true) + '+')] : []),
     ...flown.map(a => el('span', { className: 'who' }, el('i', { className: 'tile ' + a, 'aria-hidden': 'true' }, TILE[a]), AIRLINES[a])));
 }
-let clusterCard = null;
-function closeCluster() { clusterCard?.remove(); clusterCard = null; }
-function openCluster(group) {
-  closeCluster();
-  const sorted = [...group.fares].sort((a, b) => a.price - b.price), scale = scaleNow();
-  const card = el('div', { className: 'clusterCard', role: 'dialog', 'aria-label': t('clusterTitle', { n: sorted.length }) },
-    el('div', { className: 'clusterHead' }, el('b', {}, t('clusterTitle', { n: sorted.length })),
-      el('button', { type: 'button', 'aria-label': t('close'), onclick: closeCluster }, '×')),
-    el('ul', {}, ...sorted.map(f => el('li', {},
-      el('button', { type: 'button', onclick: () => { closeCluster(); openDetail(f); } },
-        el('span', { className: 'clusterName' }, badges(f), el('b', {}, cityOf(f.to)), el('small', {}, f.to)),
-        el('strong', { className: 'price ' + (scale ? scale.tone(f.price) : '') }, money(f.price, f.currency, true)))))));
-  document.querySelector('.mapWrap').append(card);
-  clusterCard = card;
-  card.querySelector('ul button')?.focus({ preventScroll: true });
-}
-/** Puts prices on the map, cheapest first. Colliding in-budget markers group into a tappable cluster so no badge is covered. */
+/** Puts prices on the map, cheapest first. Labels that would overlap become dots. */
 function drawMap() {
   if (!map) return;
   marks.clearLayers(); icons.clear();
   const taken = [];
-  const boxOf = (p, w, h) => [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
-  const hits = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
   const free = (p, w, h) => {
-    const box = boxOf(p, w, h);
-    if (taken.some(b => hits(box, b))) return false;
+    const box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+    if (taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     return taken.push(box);
   };
   const add = (lat, lng, cls, text, z, options) => L.marker([lat, lng], { icon: L.divIcon({ className: 'mark ' + cls, html: text, iconSize: [0, 0] }), zIndexOffset: z, ...options }).addTo(marks);
@@ -1742,102 +1421,20 @@ function drawMap() {
   }
   const source = showSaved ? [...new Map([...saved].sort((a, b) => b.price - a.price).map(f => [f.to, f])).values()] : tips != null ? tipFares() : places.filter(matches).map(p => p.fares[0]);
   const fares = source.map(f => (open?.trip.to === f.to ? open.trip : f)).sort((a, b) => a.price - b.price);
+  const selected = fares.findIndex(f => f.to === open?.trip.to);
+  if (selected > 0) fares.unshift(...fares.splice(selected, 1));   // the open trip gets its space first
   const scale = scaleNow();
   mapKey(source, scale);
   const named = map.getZoom() >= 6;
-  const activeFares = [], overFares = [], openBoxes = [];
   for (const f of fares) {
-    if (open?.trip.to === f.to) {
-      const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`, point = map.latLngToLayerPoint([f.lat, f.lng]);
-      const pinBox = boxOf(point, 26, 26);
-      const labelBox = boxOf({ x: point.x, y: point.y + 30 }, full.length * 8 + 26 + 18 * airlinesOf(f).length, 34);
-      taken.push(pinBox, labelBox);
-      openBoxes.push(pinBox, labelBox);
-      const marker = add(f.lat, f.lng, 'on', pin(full, f), 1500, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
-      marker.getElement()?.setAttribute('aria-label', `${full}, ${airlineNames(f)}`);
-      marker.on('click', () => openDetail(f));
-      marker.fare = f; marker.label = full; marker.full = full;
-      icons.set(f.to, marker);
-    } else if (!showSaved && !within(f)) overFares.push(f);
-    else activeFares.push(f);
-  }
-  const clusters = [];
-  const labelFor = c => {
-    const f = c.fares[0], price = money(f.price, f.currency, true);
-    if (c.fares.length > 1) return `${c.fares.length} · ${price}+`;
-    return c.full && named ? `${cityOf(f.to)} ${price}` : price;
-  };
-  const airlinesFor = c => [...new Set(c.fares.flatMap(airlinesOf))];
-  const sizeFor = c => {
-    const s = labelFor(c);
-    return [s.length * 7.6 + 20 + 18 * airlinesFor(c).length, 30];
-  };
-  const boxFor = c => { const [w, h] = sizeFor(c); return boxOf(c.point, w + 4, h + 4); };
-  for (const f of activeFares) {
-    const point = map.latLngToLayerPoint([f.lat, f.lng]);
-    if (openBoxes.some(b => hits(boxOf(point, 24, 24), b))) continue;
-    const item = { fares: [f], point, full: named };
-    const [fw, fh] = sizeFor(item);
-    if (taken.some(b => hits(boxOf(point, fw + 4, fh + 4), b))) item.full = false;
-    const hit = clusters.find(c => hits(boxFor(c), boxFor(item)));
-    if (hit) {
-      hit.fares.push(f);
-      hit.fares.sort((a, b) => a.price - b.price);
-      hit.full = false;
-      hit.point = L.point(
-        hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).x, 0) / hit.fares.length,
-        hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).y, 0) / hit.fares.length
-      );
-      // Merge transitively if the wider cluster now touches another cluster.
-      let merged = true;
-      while (merged) {
-        merged = false;
-        for (let i = clusters.length - 1; i >= 0; i--) {
-          const other = clusters[i];
-          if (other === hit || !hits(boxFor(hit), boxFor(other))) continue;
-          hit.fares.push(...other.fares);
-          hit.fares.sort((a, b) => a.price - b.price);
-          hit.full = false;
-          hit.point = L.point(
-            hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).x, 0) / hit.fares.length,
-            hit.fares.reduce((s, x) => s + map.latLngToLayerPoint([x.lat, x.lng]).y, 0) / hit.fares.length
-          );
-          clusters.splice(i, 1);
-          merged = true;
-        }
-      }
-    } else {
-      clusters.push(item);
-    }
-  }
-  for (const c of clusters) {
-    if (openBoxes.some(b => hits(boxFor(c), b))) continue;
-    const f = c.fares[0], [w, h] = sizeFor(c);
-    taken.push(boxOf(c.point, w, h));
-    if (c.fares.length === 1) {
-      const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`, text = labelFor(c);
-      const marker = add(f.lat, f.lng, '', el('b', { className: scale ? scale.tone(f.price) : '' }, tiles(f), el('em', {}, text)), 500, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
-      marker.getElement()?.setAttribute('aria-label', `${full}, ${airlineNames(f)}`);
-      marker.on('click', () => openDetail(f)).on('mouseover', () => hover(f.to, true)).on('mouseout', () => hover(null, true));
-      marker.fare = f; marker.label = text; marker.full = full;
-      icons.set(f.to, marker);
-    } else {
-      const latlng = map.layerPointToLatLng(c.point);
-      const airTiles = el('span', { className: 'tiles', 'aria-hidden': 'true' }, ...airlinesFor(c).map(a => el('i', { className: 'tile ' + a }, TILE[a])));
-      const text = labelFor(c), price = money(f.price, f.currency, true);
-      const marker = add(latlng.lat, latlng.lng, 'cluster', el('b', { className: scale ? scale.tone(f.price) : '' }, airTiles, el('em', {}, text)), 700, { alt: t('clusterAria', { n: c.fares.length, p: price }), title: t('clusterTitle', { n: c.fares.length }) });
-      marker.getElement()?.setAttribute('aria-label', t('clusterAria', { n: c.fares.length, p: price }));
-      marker.on('click', e => { L.DomEvent.stopPropagation(e); openCluster(c); });
-    }
-  }
-  for (const f of overFares) {
-    const point = map.latLngToLayerPoint([f.lat, f.lng]);
-    if (!free(point, 18, 18)) continue;
-    const price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
-    const marker = add(f.lat, f.lng, 'over dot', el('b', {}, tiles(f), el('em', {}, price)), -500, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
+    const on = open?.trip.to === f.to, over = !showSaved && !within(f), price = money(f.price, f.currency, true), full = `${cityOf(f.to)} ${price}`;
+    const point = map.latLngToLayerPoint([f.lat, f.lng]), fits = s => free(point, s.length * 7.5 + 22 + 18 * airlinesOf(f).length, 32);
+    const text = on || (named && !over && fits(full)) ? full : price;
+    const label = (on && (fits(full), true)) || text === full || (!over && fits(price));
+    const marker = add(f.lat, f.lng, [on ? 'on' : '', on ? '' : over ? 'over dot' : label ? '' : 'dot'].join(' '), on ? pin(full, f) : el('b', { className: scale ? scale.tone(f.price) : '' }, tiles(f), el('em', {}, text)), on ? 1500 : over ? -500 : label ? 500 : 0, { alt: full, title: `${cityOf(f.to)}, ${airlineNames(f)}` });
     marker.getElement()?.setAttribute('aria-label', `${full}, ${airlineNames(f)}`);
     marker.on('click', () => openDetail(f)).on('mouseover', () => hover(f.to, true)).on('mouseout', () => hover(null, true));
-    marker.fare = f; marker.label = price; marker.full = full;
+    marker.fare = f; marker.label = text; marker.full = full;
     icons.set(f.to, marker);
   }
   showRoute();
@@ -1934,84 +1531,18 @@ addEventListener('popstate', () => {
   }
   history.replaceState(null, '', toLink());            // the search may have changed since
 });
-let searchOpener = null;
-function searchBackdrops() { return [$('mini'), $('panel'), document.querySelector('.mapWrap'), $('viewSwitch'), $('cookies'), $('offer')].filter(Boolean); }
-function updateToCount() {
-  const box = $('toCount'), text = $('q').value.trim();
-  const show = phone.matches && document.body.classList.contains('searching') && !!text && status === 'ready' && places.length > 0;
-  box.hidden = !show;
-  if (show) {
-    const n = visible().length;
-    const form = 'matchingPlaces_' + new Intl.PluralRules(locale()).select(n);
-    box.textContent = n ? t(form in TEXT[lang] ? form : 'matchingPlaces_other', { n }) : t('matchingNone');
-    if (document.activeElement === $('q')) $('searchDoneTop').textContent = t('showPlaces', { n });
-  } else if (document.body.classList.contains('typing-to') && places.length && status === 'ready') {
-    $('searchDoneTop').textContent = t('showPlaces', { n: visible().length });
-  }
-}
-function updateViewport() {
-  const searchingOpen = phone.matches && document.body.classList.contains('searching');
-  const vv = window.visualViewport;
-  const active = document.activeElement;
-  const typing = searchingOpen && $('search').contains(active) && (active.tagName === 'INPUT' && !['range', 'checkbox'].includes(active.type));
-  const shrunk = searchingOpen && vv && vv.height < innerHeight * 0.78;
-  const kbd = !!(searchingOpen && (shrunk || typing));
-  document.body.classList.toggle('kbd', kbd);
-  document.body.classList.toggle('typing-from', kbd && active === $('airport'));
-  document.body.classList.toggle('typing-to', kbd && active === $('q'));
-  if (vv && searchingOpen) {
-    document.documentElement.style.setProperty('--vv', `${Math.round(vv.height)}px`);
-    document.documentElement.style.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
-  } else {
-    document.documentElement.style.removeProperty('--vv');
-    document.documentElement.style.removeProperty('--vv-top');
-  }
-  const topDone = $('searchDoneTop');
-  topDone.hidden = !kbd;
-  topDone.textContent = active === $('q') && places.length && status === 'ready' ? t('showPlaces', { n: visible().length }) : t('done');
-  updateToCount();
-}
-function openSearch(opener = null) {
+function openSearch() {
   if (document.body.classList.contains('searching')) return;
-  searchOpener = opener ?? document.activeElement ?? $('miniOpen');
   document.body.classList.add('searching');
-  const form = $('search');
-  form.setAttribute('role', 'dialog'); form.setAttribute('aria-modal', 'true'); form.setAttribute('aria-labelledby', 'searchTitle');
-  for (const node of searchBackdrops()) node.inert = true;
-  form.scrollTop = 0;
-  updateViewport();
+  for (const id of ['mini', 'panel']) $(id).inert = true;
+  $('search').scrollTop = 0;
   pushLayer(); $('searchClose').focus({ preventScroll: true });
 }
-function closeSearch(showResults = false) {
+function closeSearch() {
   if (!document.body.classList.contains('searching')) return;
-  document.body.classList.remove('searching', 'kbd', 'typing-from', 'typing-to');
-  const form = $('search');
-  form.removeAttribute('role'); form.removeAttribute('aria-modal'); form.removeAttribute('aria-labelledby');
-  for (const node of searchBackdrops()) node.inert = false;
-  document.documentElement.style.removeProperty('--vv');
-  document.documentElement.style.removeProperty('--vv-top');
-  $('searchDoneTop').hidden = true;
-  $('toCount').hidden = true;
-  openPop(null); popLayer();
-  if (showResults && showSaved) {
-    showSaved = false;
-    closeDetail(false);
-    render();
-    scroller().scrollTop = listTop();
-  }
-  const target = searchOpener && searchOpener.isConnected && !searchOpener.closest('[hidden]') ? searchOpener : $('miniOpen');
-  searchOpener = null;
-  target?.focus({ preventScroll: true });
-}
-function openDeparturePicker() {
-  if (phone.matches) {
-    openSearch(document.activeElement);
-    document.querySelector('.seg.from')?.scrollIntoView({ block: 'start' });
-    $('airport').focus({ preventScroll: true });
-  } else {
-    $('airport').focus();
-    suggest();
-  }
+  document.body.classList.remove('searching');
+  for (const id of ['mini', 'panel']) $(id).inert = false;
+  openPop(null); popLayer(); $('miniOpen').focus({ preventScroll: true });
 }
 phone.addEventListener('change', () => { closeSearch(); layout(); });
 /** The button that swaps a big map for the list. */
@@ -2030,45 +1561,21 @@ const fit = (still = false) => { frame([...state.from.map(c => airports.get(c)).
 /* ---------- Extras ---------- */
 let toastTimer;
 function toast(text) { $('toast').textContent = text; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500); }
-function syncUrl() { history.replaceState(null, '', toLink()); }
 function downloadCsv() {
   const cell = v => `"${String(v ?? '').replace(/^[=+@\t\r-]/, "'$&").replace(/"/g, '""')}"`;   // a leading = would run as a formula in Excel
   const trips = showSaved ? saved : visible().map(p => p.fares[0]);
-  const rows = [['from', 'to', 'city', 'country', 'departs', 'returns', 'nights', 'price', 'currency', 'km', 'returns_to', 'airline', 'separate_tickets', 'booking', 'booking_back'],
-    ...trips.map(f => {
-      const two = split(f);
-      return [f.from, f.to, cityOf(f.to), country(f.country), f.out.departs, f.back?.departs, f.nights, f.price.toFixed(2), f.currency, f.km, f.back ? f.home ?? f.from : '', airlineNames(f), two ? 'yes' : 'no', bookingLink(f, two ? 'out' : undefined), two && f.back ? bookingLink(f, 'back') : ''];
-    })];
+  const rows = [['from', 'to', 'city', 'country', 'departs', 'returns', 'nights', 'price', 'currency', 'km', 'returns_to', 'airline', 'booking'],
+    ...trips.map(f => [f.from, f.to, cityOf(f.to), country(f.country), f.out.departs, f.back?.departs, f.nights, f.price.toFixed(2), f.currency, f.km, f.back ? f.home ?? f.from : '', airlineNames(f), bookingLink(f, split(f) ? 'out' : undefined)])];
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
   el('a', { href: url, download: `flights-${today}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /* ---------- Start ---------- */
-const input = $('airport'), airportList = $('airports');
-airportList.addEventListener('pointerdown', e => {
-  if (e.pointerType === 'mouse') e.preventDefault();   // keep focus on desktop without blocking touch scroll
-  pickingAirport = true;
-  airportDrag = { x: e.clientX, y: e.clientY, moved: false };
-});
-airportList.addEventListener('pointermove', e => {
-  if (airportDrag && (Math.abs(e.clientX - airportDrag.x) > 8 || Math.abs(e.clientY - airportDrag.y) > 8)) airportDrag.moved = true;
-});
-for (const ev of ['pointerup', 'pointercancel']) airportList.addEventListener(ev, () => {
-  setTimeout(() => { pickingAirport = false; airportDrag = null; }, 220);
-});
+const input = $('airport');
 input.addEventListener('input', () => { picked = 0; suggest(); });
 input.addEventListener('focus', suggest);
-input.addEventListener('blur', () => {
-  if (pickingAirport) {
-    clearTimeout(blurTimer);
-    blurTimer = setTimeout(() => {
-      if (document.activeElement !== input) { input.value = ''; $('airports').hidden = true; input.setAttribute('aria-expanded', 'false'); }
-    }, 240);
-    return;
-  }
-  input.value = ''; $('airports').hidden = true; input.setAttribute('aria-expanded', 'false');
-});
+input.addEventListener('blur', () => { input.value = ''; $('airports').hidden = true; input.setAttribute('aria-expanded', 'false'); });
 input.addEventListener('keydown', e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); picked += e.key === 'ArrowDown' ? 1 : -1; suggest(); }
   else if (e.key === 'Enter') { e.preventDefault(); const a = suggest()[picked]; if (a) choose(a); }
@@ -2076,53 +1583,24 @@ input.addEventListener('keydown', e => {
   else if (e.key === 'Backspace' && !input.value && state.from.length) setFrom(state.from.slice(0, -1));
 });
 $('search').addEventListener('submit', e => e.preventDefault());
-$('search').addEventListener('focusin', e => {
-  if (!phone.matches || !document.body.classList.contains('searching')) return;
-  setTimeout(() => {
-    updateViewport();
-    if (e.target.matches('input[type=search], input#airport, input[type=date]')) e.target.closest('.seg')?.scrollIntoView({ block: 'start' });
-  }, 50);
-});
-$('search').addEventListener('focusout', () => setTimeout(updateViewport, 80));
-$('search').addEventListener('keydown', e => {
-  if (e.key !== 'Tab' || !phone.matches || !document.body.classList.contains('searching')) return;
-  const focusable = [...$('search').querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
-    .filter(n => !n.closest('[hidden]') && n.offsetParent !== null);
-  if (!focusable.length) return;
-  const first = focusable[0], last = focusable.at(-1);
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-});
-window.visualViewport?.addEventListener('resize', updateViewport);
-window.visualViewport?.addEventListener('scroll', updateViewport);
 $('currency').addEventListener('change', e => { state.currency = e.target.value; search(); });
 document.querySelectorAll('.open').forEach(b => b.addEventListener('click', () => openPop(b.dataset.pop)));
 document.addEventListener('pointerdown', e => { if (!phone.matches && !e.target.closest('.seg')) openPop(null); });
 $('lang').addEventListener('change', async e => { lang = e.target.value; store.set('ss2-lang', lang); mapLanguage(); await start(); });
-$('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; syncUrl(); render(); });
-$('q').addEventListener('input', () => { summaries(); syncUrl(); render(); });
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter' && phone.matches && document.body.classList.contains('searching')) { e.preventDefault(); closeSearch(true); } });
-$('country').addEventListener('change', () => { syncUrl(); render(); });
-$('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss3-search', state); syncUrl(); render(); });
+$('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; render(); });
+$('q').addEventListener('input', () => { summaries(); render(); });
+$('country').addEventListener('change', () => render());
+$('sort').addEventListener('change', e => { state.sort = e.target.value; store.set('ss3-search', state); render(); });
 for (const id of ['savedButton', 'miniSaved']) $(id).addEventListener('click', () => { closeDetail(false); document.body.classList.remove('wide'); layout(); showSaved = !showSaved; tips = null; if (showSaved) checkSaved(); else render(); scroller().scrollTop = showSaved ? listTop() : 0; });
-$('miniOpen').addEventListener('click', () => openSearch($('miniOpen')));
-$('searchClose').addEventListener('click', () => closeSearch(false));
-$('searchDone').addEventListener('click', () => closeSearch(true));
-$('searchDoneTop').addEventListener('pointerdown', e => e.preventDefault());
-$('searchDoneTop').addEventListener('click', () => {
-  if (document.activeElement === $('q')) closeSearch(true);
-  else document.activeElement?.blur();
-});
+$('miniOpen').addEventListener('click', openSearch);
+for (const id of ['searchClose', 'searchDone']) $(id).addEventListener('click', closeSearch);
 $('viewSwitch').addEventListener('click', switchView);
 $('csv').addEventListener('click', downloadCsv);
-$('share').addEventListener('click', () => {
-  const url = shareBase() + toLink({}, true);
-  shareLink(url, document.title, t('shareSearchText', { a: state.from.map(cityOf).join(', ') }));
-});
+$('share').addEventListener('click', () => navigator.clipboard.writeText(location.href).then(() => toast(t('copied')), () => toast(t('copyFailed'))));
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   const shown = document.querySelector('.open[aria-expanded=true]');
-  if (clusterCard) closeCluster(); else if (shown) { openPop(null); shown.focus(); } else if (document.body.classList.contains('searching')) closeSearch(false); else if (open) closeDetail();
+  if (shown) { openPop(null); shown.focus(); } else if (document.body.classList.contains('searching')) closeSearch(); else if (open) closeDetail();
 });
 
 function useAirports(list) {
@@ -2179,10 +1657,8 @@ async function start() {
   if (mayLocate()) { locating = true; render(); await locate(); locating = false; }
   if (lang !== mine) return start();
   greet();
-  await search(initialMax != null);
-  initialMax = null;
+  await search();
 }
-if (initialQ) { $('q').value = initialQ; initialQ = ''; }
 // Photos and weather are an extra: without them the list still works.
 fetch('places.json').then(x => (x.ok ? x.json() : {})).then(d => { facts = d; if (!open) render(); }, () => {});
 document.querySelectorAll('link[media=print]').forEach(l => (l.media = 'all'));   // the font, loaded without holding up the page
