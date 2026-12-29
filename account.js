@@ -222,23 +222,44 @@ function accountButton() {
   b.hidden = !GOOGLE_ID || !SERVER;
   b.setAttribute('aria-label', user ? `${t('account')}: ${user.name}` : t('signIn'));
   b.title = user ? user.name : t('signIn');
-  if (user) b.replaceChildren(el('b', {}, user.name.trim()[0].toUpperCase()));
+  const paid = !!user && hasPaid();
+  b.classList.toggle('paid', paid);
+  if (paid) { b.title += ', Premium'; b.setAttribute('aria-label', `${t('account')}: ${user.name}, Premium`); }
+  if (user) b.replaceChildren(initial());
   else b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4.500 3.700-7 8-7s7.400 2.500 8 7"/></svg>';
+}
+const initial = () => el('b', { className: hasPaid() ? 'paid' : '' }, user.name.trim()[0].toUpperCase());
+/** Someone who really pays, not a copy on one's own computer, where everything is open. */
+const hasPaid = () => premium.offered && premium.active;
+const longDay = ms => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'long', year: 'numeric' }).format(ms);
+/** Who is signed in, what they have and until when. */
+function profile() {
+  const row = (name, value, note) => el('div', {}, el('dt', {}, name), el('dd', {}, value, note ? el('small', {}, note) : null));
+  const { price, until, ending } = premium;
+  const plan = !hasPaid() ? t('planFree') : premium.gift ? t('planGift') : price ? `${money(price.amount, price.currency)} ${t(price.interval === 'year' ? 'perYear' : 'perMonth')}` : 'Premium';
+  return [
+    el('header', { className: 'who' }, initial(), el('div', {}, el('h2', {}, user.name), hasPaid() ? el('span', { className: 'paidTag' }, 'Premium') : null)),
+    el('dl', { className: 'mine' },
+      premium.offered ? row(t('planLabel'), plan, hasPaid() && until ? t(ending ? 'planEnds' : 'planRenews', { d: longDay(until) }) : null) : null,
+      row(t('savedLabel'), String(saved.length), t(user.drive ? 'savedDrive' : 'savedHere')),
+      session ? row(t('signedUntil'), longDay(session.until)) : null),
+  ];
 }
 function openAccount() {
   $('account').replaceChildren(
-    el('h2', {}, user ? user.name : t('signIn')),
+    ...(user ? profile() : [el('h2', {}, t('signIn'))]),
     el('p', {}, t(user?.drive ? 'accountHint' : user ? 'signInHint' : 'fullHint')),
     ...(user ? [
-      ...(premium.offered ? [el('button', { type: 'button', className: 'link', onclick: () => { $('account').close(); openPremium(); } }, premium.active ? t('premiumManage') : 'SocialStrats Premium')] : []),
+      ...(premium.offered && !premium.gift ? [el('button', { type: 'button', className: 'button', onclick: () => { $('account').close(); openPremium(); } }, t(premium.active ? 'premiumManage' : 'premiumSee'))] : []),
       ...(user.drive ? [] : [el('button', { type: 'button', className: 'google', onclick: useDrive }, googleMark(), el('span', {}, t('useDrive')))]),
-      el('button', { type: 'button', className: 'button', onclick: signOut }, t('signOut')),
+      el('button', { type: 'button', className: 'link', onclick: signOut }, t('signOut')),
       ...(user.drive ? [el('button', { type: 'button', className: 'link', onclick: forget }, t('forget'))] : saved.length ? [el('button', { type: 'button', className: 'link', onclick: clearLocalPlans }, t('clearLocalPlans'))] : []),
     ] : [
       el('p', { className: 'small' }, t('googleCookies')),
       el('div', { id: 'googleButton' }, el('button', { type: 'button', className: 'google', onclick: showGoogleButton }, googleMark(), el('span', {}, t('withGoogle')))),
     ]),
-    el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')));
+    el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')),
+    el('p', { className: 'small legal' }, ...(TERMS ? ['terms', 'privacy'] : ['privacy']).map(k => el('a', { href: `${k}.html#${lang}`, target: '_blank', rel: 'noopener' }, t(k)))));
   if (!$('account').open) $('account').showModal();
   if (!user && consent.get() === 'all') showGoogleButton();
 }
