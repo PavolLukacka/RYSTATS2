@@ -56,4 +56,4 @@ Ubytovanie a služby pri ceste sú zatiaľ obyčajné odkazy bez provízie. Po s
 
 ## Doména
 
-Doména je v Squarespace. Záznamy pre web: štyri `A` záznamy na GitHub Pages (`185.199.108.153` až `185.199.111.153`) a `www` ako `CNAME` na `pavollukacka.github.io`. Záznamy `MX` a `TXT` patria e-mailu, tie nemeňte.
+Doména je kúpená v Squarespace, ale jej záznamy sa od 29. 12. 2026 spravujú v **Cloudflare** (nameservery `dana.ns.cloudflare.com` a `jihoon.ns.cloudflare.com`, bezplatný plán). Zmeny záznamov v Squarespace už nemajú účinok. Hlavná adresa a `www` idú cez Cloudflare na `pavollukacka.github.io`, certifikát https dáva Cloudflare. Záznam `garancky` patrí inej aplikácii a záznamy `MX` a `TXT` patria e-mailu, tie nemeňte.

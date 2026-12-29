@@ -94,13 +94,15 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
         return [.. found.OfType<Fare>()];
     }
 
-    /// <summary>The cheapest flight that fits the wanted times on each day of a month.</summary>
-    public async Task<List<DayFare>> CalendarAsync(string from, string to, bool back, DateOnly month, string currency, LegTimes times, string airlines, CancellationToken ct)
+    /// <summary>The cheapest flight that fits the wanted times on each day of a month, optionally after an outbound arrival time.</summary>
+    public async Task<List<DayFare>> CalendarAsync(string from, string to, bool back, DateOnly month, string currency, LegTimes times, string airlines, string? after, CancellationToken ct)
     {
         var airports = await AirportsAsync("en", ct);
+        if (airlines == "W6" && !Flies("W6", airlines, airports, from, to))
+            await wizz.AirportsAsync("en", ct); // fail loudly if Wizz Air itself is unreachable instead of returning an empty list
         var parts = new List<Task<List<DayFare>>>();
-        if (Flies("FR", airlines, airports, from, to)) parts.Add(ryanair.CalendarAsync(from, to, month, currency, times, ct));
-        if (Flies("W6", airlines, airports, from, to)) parts.Add(WizzDaysAsync(from, to, back, month, month.AddMonths(1).AddDays(-1), times, currency, false, ct));
+        if (Flies("FR", airlines, airports, from, to)) parts.Add(ryanair.CalendarAsync(from, to, month, currency, times, ct, after));
+        if (Flies("W6", airlines, airports, from, to)) parts.Add(WizzDaysAsync(from, to, back, month, month.AddMonths(1).AddDays(-1), times, currency, false, ct, after));
         return [.. (await TogetherAsync(parts)).GroupBy(d => d.Date).Select(g => g.MinBy(d => d.Price)!).OrderBy(d => d.Date)];
     }
 
@@ -108,6 +110,8 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
     public async Task<List<Flight>> FlightsAsync(string from, string to, bool back, DateOnly day, string currency, string airlines, CancellationToken ct)
     {
         var airports = await AirportsAsync("en", ct);
+        if (airlines == "W6" && !Flies("W6", airlines, airports, from, to))
+            await wizz.AirportsAsync("en", ct); // do not hide a Wizz Air outage behind a cached Ryanair-only airport list
         var parts = new List<Task<List<Flight>>>();
         if (Flies("FR", airlines, airports, from, to)) parts.Add(ryanair.FlightsAsync(from, to, day, currency, ct));
         if (Flies("W6", airlines, airports, from, to)) parts.Add(WizzAsync());
@@ -146,8 +150,10 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
         return result;
     }
 
-    async Task<List<DayFare>> WizzDaysAsync(string from, string to, bool back, DateOnly first, DateOnly last, LegTimes times, string currency, bool knownOnly, CancellationToken ct) =>
-        [.. (await WizzFlightsAsync(from, to, back, first, last, currency, knownOnly, ct)).Select(day => day.FirstOrDefault(f => times.Fits(f.Departs, f.Arrives))).OfType<DayFare>()];
+    async Task<List<DayFare>> WizzDaysAsync(string from, string to, bool back, DateOnly first, DateOnly last, LegTimes times, string currency, bool knownOnly, CancellationToken ct, string? after = null) =>
+        [.. (await WizzFlightsAsync(from, to, back, first, last, currency, knownOnly, ct))
+            .Select(day => day.FirstOrDefault(f => times.Fits(f.Departs, f.Arrives) && (after == null || string.CompareOrdinal(f.Departs, after) > 0)))
+            .OfType<DayFare>()];
 
     /// <summary>
     /// The cheapest trip to one place that a plain return cannot give: it lands at another of the airports or uses both airlines.

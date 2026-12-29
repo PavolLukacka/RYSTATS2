@@ -203,11 +203,12 @@ full.MapGet("/combinations", async ([AsParameters] Search search, string to, Pla
 });
 
 // back is true for the way home. Wizz Air then uses the currency of the airport where the trip began.
-full.MapGet("/calendar", async (string from, string to, string month, bool? back, string? takeOff, string? land, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
+full.MapGet("/calendar", async (string from, string to, string month, bool? back, string? after, string? takeOff, string? land, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
 {
     await planner.CheckAsync([Input.Iata(from), Input.Iata(to)], ct);
-    return await planner.CalendarAsync(Input.Iata(from), Input.Iata(to), back ?? false, Input.Soon(month + "-01"), Input.Currency(currency),
-        new LegTimes(Input.Span(takeOff), Input.Span(land)), Input.Airlines(airlines), ct);
+    var isBack = back ?? false;
+    return await planner.CalendarAsync(Input.Iata(from), Input.Iata(to), isBack, Input.Soon(month + "-01"), Input.Currency(currency),
+        new LegTimes(Input.Span(takeOff), Input.Span(land)), Input.Airlines(airlines), isBack && !string.IsNullOrEmpty(after) ? Input.DateTimeMinute(after) : null, ct);
 });
 
 full.MapGet("/flights", async (string from, string to, string date, bool? back, string? currency, string? airlines, Planner planner, CancellationToken ct) =>
@@ -324,6 +325,17 @@ static class Input
         var d = Date(value);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         return d >= today.AddDays(-32) && d <= today.AddDays(500) ? d : throw new BadInput("Pick a date within the next year.");
+    }
+
+    /// <summary>A local arrival time such as "2027-02-11T10:00", normalized to minute precision.</summary>
+    public static string DateTimeMinute(string value)
+    {
+        var clean = value.Trim();
+        if (clean.Length == 19) clean = clean[..16];
+        if (!DateTime.TryParseExact(clean, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+            throw new BadInput("Times look like 2027-02-11T10:00.");
+        Soon(DateOnly.FromDateTime(dt).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        return dt.ToString("yyyy-MM-dd'T'HH:mm:00", CultureInfo.InvariantCulture);
     }
 
     public static string Lang(string? value) => value is "sk" or "de" ? value : "en";

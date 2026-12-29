@@ -25,10 +25,11 @@ Open: what is unfinished, known problems, what the next agent should know
 Asked: language chosen by location, move the domain to Render with https, keep GitHub as a backup.
 Done:
 - `app.js`: without a language chosen by hand or in a link, the page follows the time zone (Slovakia and Czechia sk, German-speaking countries de, UK and Ireland en), then the browser language. Where the time zone is unclear, the country of the nearest airport decides once the location is allowed.
-- The domain did not move. Render includes two custom domains, both used by other projects of the owner, and a third costs $0.25 a month. So GitHub Pages stays the main page and socialstrats.onrender.com the backup.
+- Render was not used for the domain. It includes two custom domains, both used by other projects of the owner, and a third costs $0.25 a month. So GitHub Pages stays the main page and socialstrats.onrender.com the backup.
 - The domain was removed and added again in the GitHub Pages settings, which restarted the certificate request.
 Checked: eight cases in Chrome on a local copy with a pretended time zone, browser language and position, among them a language chosen by hand and a late location answer. After re-adding the domain GitHub had no certificate yet, for the main address or www. Test with `curl --resolve <name>:443:185.199.108.153`: a computer that remembers the old DNS records reaches the old Cloudflare setup, where https for www seems to work.
-Open: when https works for the main address, tick Enforce HTTPS in GitHub Pages, take `http://socialstrats.com` out of `PAGE_ORIGINS`, then switch on Google sign-in.
+- Later the same evening the owner chose Cloudflare (free plan). The nameservers changed in Squarespace at 22:13 to `dana` and `jihoon.ns.cloudflare.com`. All 12 records were compared first and match, email and `garancky` included. Cloudflare gives https and passes visitors on to GitHub Pages.
+Open: the page itself should move from GitHub Pages to Cloudflare before anything is sold, with GitHub kept as the backup. When https works for everyone (up to 48 hours), take `http://socialstrats.com` out of `PAGE_ORIGINS`, then switch on Google sign-in.
 
 ## 2026-12-29, Claude
 Asked: a Premium version paid through Stripe, and stays and services as affiliate links after picking a destination.
