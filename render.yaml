@@ -1,14 +1,38 @@
-# Render reads this file and builds the site from the Dockerfile.
+# Render reads this file. The page is served by its worldwide network, which never sleeps.
+# Only prices come from the small free server, which sleeps after 15 quiet minutes.
 services:
   - type: web
     name: socialstrats
+    runtime: static
+    branch: rework
+    buildCommand: "true"
+    staticPublishPath: SocialStrats/SocialStrats/wwwroot
+    domains:
+      - socialstrats.com
+    routes:
+      - type: rewrite
+        source: /privacy
+        destination: /privacy.html
+    headers:
+      - path: /airports/*
+        name: Cache-Control
+        value: public, max-age=86400
+      - path: /places.json
+        name: Cache-Control
+        value: public, max-age=86400
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+
+  - type: web
+    name: socialstrats-api
     runtime: docker
     plan: free
     region: frankfurt
     branch: rework
-    healthCheckPath: /logo.svg
+    healthCheckPath: /api/awake
     envVars:
       - key: BEHIND_PROXY
         value: "true"
-    domains:
-      - socialstrats.com
+      - key: PAGE_ORIGINS
+        value: https://socialstrats.com,https://www.socialstrats.com,https://socialstrats.onrender.com

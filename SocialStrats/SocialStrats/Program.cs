@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.ResponseCompression;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddMemoryCache();
+builder.Services.AddMemoryCache(o => o.SizeLimit = Shared.Room);
+// The page may live at another address than this server (see render.yaml).
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins((builder.Configuration["PAGE_ORIGINS"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)).SetPreflightMaxAge(TimeSpan.FromDays(1))));
 builder.Services.AddResponseCompression(o =>
 {
     o.EnableForHttps = true;   // nothing secret is ever sent, so this is safe
@@ -52,21 +54,25 @@ if (!app.Environment.IsDevelopment())
 app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseCors();
 app.UseRateLimiter();
 
+app.MapGet("/api/awake", (HttpContext ctx) => { ctx.Response.Headers.CacheControl = "no-store"; return "yes"; });
 app.MapGet("/privacy", () => Results.Redirect("/privacy.html"));
 
 var api = app.MapGroup("/api").RequireRateLimiting("api").AddEndpointFilter(async (ctx, next) =>
 {
     try
     {
-        return await next(ctx);
+        var answer = await next(ctx);
+        ctx.HttpContext.Response.Headers.CacheControl = "public, max-age=300";   // the same search again need not come here
+        return answer;
     }
     catch (BadInput e)
     {
         return Results.BadRequest(new { error = e.Message });
     }
-    catch (Refused e)
+    catch (Exception e) when (e is Refused or Busy)
     {
         app.Logger.LogWarning("{Message}", e.Message);
         return Results.Json(new { error = e.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);

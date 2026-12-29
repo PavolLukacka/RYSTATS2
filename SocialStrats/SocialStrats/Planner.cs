@@ -7,7 +7,7 @@ record WizzStart(Fare[] Fares, string[] Places, bool Complete);
 class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> log)
 {
     public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct) =>
-        (await cache.GetOrCreateAsync($"all-airports:{lang}", async entry =>
+        (await cache.SharedAsync($"all-airports:{lang}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
             var all = (await ryanair.AirportsAsync(lang, ct)).ToDictionary();
@@ -146,7 +146,7 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
     {
         if (!q.Return || origins.Contains(place)) return null;
         q = q with { KnownOnly = true };
-        return await cache.GetOrCreateAsync($"mixed:{string.Join(',', origins)}:{place}:{sameHome}:{lang}:{q}", async entry =>
+        return await cache.SharedAsync($"mixed:{string.Join(',', origins)}:{place}:{sameHome}:{lang}:{q}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
             var airports = await AirportsAsync(lang, ct);
@@ -188,7 +188,7 @@ class Planner(Ryanair ryanair, Wizz wizz, IMemoryCache cache, ILogger<Planner> l
     public async Task<List<Fare>> CombinationsAsync(string[] origins, string place, FareQuery q, string? lang, CancellationToken ct)
     {
         if (!q.Return || origins.Contains(place)) return [];
-        return (await cache.GetOrCreateAsync($"pairs:{string.Join(',', origins)}:{place}:{lang}:{q}", async entry =>
+        return (await cache.SharedAsync($"pairs:{string.Join(',', origins)}:{place}:{lang}:{q}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
             var airports = await AirportsAsync(lang, ct);

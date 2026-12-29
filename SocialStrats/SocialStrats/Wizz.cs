@@ -14,12 +14,14 @@ record WizzDay(string Date, string[] Departs, decimal Amount, string Currency, b
 /// <summary>Reads the public price data behind wizzair.com. No key is needed.</summary>
 partial class Wizz(IHttpClientFactory http, IMemoryCache cache)
 {
+    // Longer than for Ryanair, because all visitors together get only about 20 requests a minute.
+    static readonly TimeSpan PriceLife = TimeSpan.FromHours(2);
     const int Block = 42;   // the most days Wizz Air gives at once
     // Wizz Air answers 503 after roughly 150 requests in five minutes, so this stays under that.
     readonly Courier courier = new(http, "Wizz Air", burst: 40, perSecond: 0.35, rest: TimeSpan.FromMinutes(1), busyMeansStop: true);
 
     /// <summary>The address of the price data contains a version number that changes every few days. The home page names it.</summary>
-    async Task<string> ApiAsync(CancellationToken ct) => (await cache.GetOrCreateAsync("wizz:api", async entry =>
+    async Task<string> ApiAsync(CancellationToken ct) => (await cache.SharedAsync("wizz:api", ct, async (entry, ct) =>
     {
         entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6);
         using var client = http.CreateClient(Courier.HttpName);
@@ -51,7 +53,7 @@ partial class Wizz(IHttpClientFactory http, IMemoryCache cache)
     public async Task<IReadOnlyDictionary<string, Airport>> AirportsAsync(string? lang, CancellationToken ct)
     {
         var market = lang switch { "sk" => "sk-sk", "de" => "de-de", _ => "en-gb" };
-        return (await cache.GetOrCreateAsync($"wizz:airports:{market}", async entry =>
+        return (await cache.SharedAsync($"wizz:airports:{market}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
             using var doc = await AskAsync($"asset/map?languageCode={market}", ct);
@@ -76,9 +78,9 @@ partial class Wizz(IHttpClientFactory http, IMemoryCache cache)
     /// or the one on exactly the given days.
     /// </summary>
     public async Task<List<WizzTrip>> TripsAsync(string from, bool isReturn, string stay, DateOnly? leave, DateOnly? back, CancellationToken ct) =>
-        (await cache.GetOrCreateAsync($"wizz:trips:{from}:{isReturn}:{stay}:{leave}:{back}", async entry =>
+        (await cache.SharedAsync($"wizz:trips:{from}:{isReturn}:{stay}:{leave}:{back}", ct, async (entry, ct) =>
         {
-            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(45);
+            entry.AbsoluteExpirationRelativeToNow = PriceLife;
             if (!(await AirportsAsync("en", ct)).ContainsKey(from)) return [];
             using var doc = await AskAsync("search/SmartSearchCheapFlights", ct, new
             {
@@ -116,26 +118,19 @@ partial class Wizz(IHttpClientFactory http, IMemoryCache cache)
     /// <summary>One answer covers both ways, so whoever asks for the same block at the same time shares it.</summary>
     async Task<(List<WizzDay> Out, List<WizzDay> Back)> BlockAsync(string home, string place, DateOnly start, CancellationToken ct)
     {
-        var key = BlockKey(home, place, start);
-        Task<(List<WizzDay>, List<WizzDay>)> answer;
-        lock (cache)
+        return await cache.SharedAsync(BlockKey(home, place, start), ct, (entry, ct) =>
         {
-            answer = cache.GetOrCreate(key, entry =>
-            {
-                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(45);
-                return FetchAsync(home, place, start);
-            })!;
-        }
-        try { return await answer.WaitAsync(ct); }
-        catch when (answer.IsFaulted || answer.IsCanceled) { cache.Remove(key); throw; }
+            entry.AbsoluteExpirationRelativeToNow = PriceLife;
+            return FetchAsync(home, place, start, ct);
+        });
     }
 
-    async Task<(List<WizzDay>, List<WizzDay>)> FetchAsync(string home, string place, DateOnly start)
+    async Task<(List<WizzDay>, List<WizzDay>)> FetchAsync(string home, string place, DateOnly start, CancellationToken ct)
     {
         object Way(string a, string b) => new { departureStation = a, arrivalStation = b, from = $"{start:yyyy-MM-dd}", to = $"{start.AddDays(Block - 1):yyyy-MM-dd}" };
         try
         {
-            using var doc = await AskAsync("search/timetable", CancellationToken.None, new
+            using var doc = await AskAsync("search/timetable", ct, new
             {
                 flightList = new[] { Way(home, place), Way(place, home) }, priceType = "regular", adultCount = 1, childCount = 0, infantCount = 0,
             });
@@ -165,7 +160,7 @@ partial class Wizz(IHttpClientFactory http, IMemoryCache cache)
     public async Task<decimal> ConvertAsync(decimal amount, string from, string to, CancellationToken ct)
     {
         if (from == to) return amount;
-        var rates = (await cache.GetOrCreateAsync("rates", async entry =>
+        var rates = (await cache.SharedAsync("rates", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6);
             using var client = http.CreateClient(Courier.HttpName);

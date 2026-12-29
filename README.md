@@ -39,7 +39,7 @@ Potom otvorte `http://localhost:5295`.
 
 Aplikácia pre Windows (`SocialStrats.exe`) sa vytvorí príkazom `powershell -ExecutionPolicy Bypass -File desktop\build.ps1`.
 
-Na [Render](https://render.com) sa stránka nasadí cez `render.yaml` a `Dockerfile` (New, Blueprint, vybrať tento repozitár).
+Na [Render](https://render.com) sa stránka nasadí cez `render.yaml` a `Dockerfile` (New, Blueprint, vybrať tento repozitár). Stránku rozdáva celosvetová sieť Renderu, ceny dáva malý bezplatný server, ktorý po 15 minútach bez návštevy zaspí a prebúdza sa asi minútu. Rovnaké hľadania viacerých ľudí sa leteckej spoločnosti pýtajú len raz.
 
 Fotky, počasie a druhy ciest sú v `wwwroot/places.json`. Obnoví ich `python tools/places.py`. Zdroje: Wikimedia Commons (autor a licencia sú pri každej fotke), NASA POWER (denné údaje 2020 až 2024) a Ryanair.
 

@@ -50,7 +50,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 {
     const string Fares = "https://services-api.ryanair.com/farfnd/v4";
     const int MaxPages = 15;
-    static readonly TimeSpan FareLife = TimeSpan.FromMinutes(15);
+    static readonly TimeSpan FareLife = TimeSpan.FromMinutes(30);
 
     readonly Courier courier = new(http, "Ryanair", burst: 40, perSecond: 8, rest: TimeSpan.FromMinutes(5), busyMeansStop: false);
     Task<JsonDocument> GetAsync(string url, CancellationToken ct) => courier.AskAsync(url, ct);
@@ -59,7 +59,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     {
         // Ryanair has no Slovak airport list (it answers 404), so everything but German uses English.
         lang = lang == "de" ? "de" : "en";
-        return (await cache.GetOrCreateAsync($"airports:{lang}", async entry =>
+        return (await cache.SharedAsync($"airports:{lang}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
             using var doc = await GetAsync($"https://www.ryanair.com/api/views/locate/3/airports/{lang}/active", ct);
@@ -80,10 +80,16 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     /// <summary>The cheapest fare to every destination from one airport.</summary>
     public async Task<List<Fare>> FaresAsync(string origin, FareQuery q, string? lang, CancellationToken ct)
     {
-        var airports = await AirportsAsync(lang, ct);
+        if (lang == "de")   // the same fares with German names
+        {
+            var names = await AirportsAsync("de", ct);
+            return [.. (await FaresAsync(origin, q, "en", ct)).Select(f => names.TryGetValue(f.To, out var a) ? f with { City = a.Name } : f)];
+        }
+        var airports = await AirportsAsync("en", ct);
         if (!airports.TryGetValue(origin, out var home)) return [];
 
-        return (await cache.GetOrCreateAsync($"fares:{origin}:{lang}:{q}", async entry =>
+        q = q with { Airlines = "FR", KnownOnly = false };   // these do not change the answer, so searches can share it
+        return (await cache.SharedAsync($"fares:{origin}:{q}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = FareLife;
             if (q.Out.Arrives.IsAny && q.Back.Arrives.IsAny)
@@ -158,7 +164,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
 
     /// <summary>The cheapest flight that fits the wanted times on each day of a month, for one route.</summary>
     public async Task<List<DayFare>> CalendarAsync(string from, string to, DateOnly month, string currency, LegTimes times, CancellationToken ct) =>
-        (await cache.GetOrCreateAsync($"calendar:{from}:{to}:{month:yyyy-MM}:{currency}:{times}", async entry =>
+        (await cache.SharedAsync($"calendar:{from}:{to}:{month:yyyy-MM}:{currency}:{times}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = FareLife;
             if (times != LegTimes.Any)
@@ -195,7 +201,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     }
 
     public async Task<Flight> PriceAsync(string from, string to, Flight f, string currency, CancellationToken ct) =>
-        (await cache.GetOrCreateAsync($"flight:{from}:{to}:{f.Departs}:{currency}", async entry =>
+        (await cache.SharedAsync($"flight:{from}:{to}:{f.Departs}:{currency}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = FareLife;
             string day = f.Departs[..10], time = f.Departs[11..16];
@@ -215,7 +221,7 @@ class Ryanair(IHttpClientFactory http, IMemoryCache cache)
     {
         var airports = await AirportsAsync("en", ct);
         if (!airports.TryGetValue(from, out var a) || !airports.TryGetValue(to, out var b)) throw new BadInput("Ryanair does not fly there.");
-        return (await cache.GetOrCreateAsync($"timetable:{from}:{to}:{month:yyyy-MM}", async entry =>
+        return (await cache.SharedAsync($"timetable:{from}:{to}:{month:yyyy-MM}", ct, async (entry, ct) =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(3);
             var flights = new List<Flight>();

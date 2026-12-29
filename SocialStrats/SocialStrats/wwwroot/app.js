@@ -125,8 +125,22 @@ const duration = m => (m == null ? '' : `${Math.floor(m / 60)} h ${String(m % 60
 const cityOf = code => airports.get(code)?.name ?? code;
 
 /* ---------- Server ---------- */
+// On the public site a separate small server gives the prices. It sleeps when nobody uses it and needs about a minute to wake.
+const SERVER = /(^|\.)(socialstrats\.com|onrender\.com)$/.test(location.hostname) ? 'https://socialstrats-api.onrender.com/' : '';
+let asleep = false;
+const awake = !SERVER ? null : (async () => {
+  const slow = setTimeout(() => { asleep = true; if (status === 'loading') render(); }, 2500);
+  for (let tries = 0; tries < 40; tries++) {
+    try { if ((await (await fetch(SERVER + 'api/awake', { cache: 'no-store' })).text()) === 'yes') break; } catch { /* still waking */ }
+    await new Promise(done => setTimeout(done, 3000));
+  }
+  clearTimeout(slow);
+  if (asleep) { asleep = false; if (status === 'loading') render(); }
+})();
 async function api(path, query, signal) {
-  const r = await fetch(`api/${path}?${new URLSearchParams(query)}`, { signal });
+  await awake;
+  signal?.throwIfAborted();
+  const r = await fetch(`${SERVER}api/${path}?${new URLSearchParams(query)}`, { signal });
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
 }
@@ -332,7 +346,7 @@ let postcard = 0;
 function waitingCard() {
   const month = addDays(range().start, 12).slice(0, 7), m = Number(month.slice(5)) - 1;
   const warm = Object.keys(facts).filter(c => facts[c].photo && airports.has(c)).sort((a, b) => facts[b].high[m] - facts[a].high[m]).slice(0, 12);
-  const card = el('li', { className: 'waiting' }, flying(), el('strong', {}, t('askingFrom')),
+  const card = el('li', { className: 'waiting' }, flying(), el('strong', {}, t(asleep ? 'waking' : 'askingFrom')),
     el('ul', {}, ...state.from.map(c => { const done = progress?.found.find(x => x[0] === c); return el('li', { className: done ? 'done' : '' }, done ? t('foundIn', { x: cityOf(c), n: done[1] }) : cityOf(c)); })));
   if (warm.length) {
     const code = warm[postcard % warm.length];
@@ -1168,9 +1182,11 @@ function useAirports(list) {
 async function start() {
   labels(); status = 'loading'; progress = null; render();
   const key = 'ss5-airports-' + lang, kept = store.get(key, null), mine = lang;
+  // A copy of the airport list comes with the page, so everything can be picked before the server answers.
+  const copy = () => fetch(`airports/${mine}.json`).then(x => (x.ok ? x.json() : null), () => null);
   const load = async () => { const list = await api('airports', { lang: mine }); store.set(key, { at: Date.now(), list }); return list; };
   try {
-    useAirports(kept?.list ?? await load());
+    useAirports(kept?.list ?? await copy() ?? await load());
   } catch (e) {
     status = { 429: 'busy', 503: 'paused' }[e.status] ?? 'failed';
     return render();
