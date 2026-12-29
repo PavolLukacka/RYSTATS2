@@ -22,6 +22,12 @@ Open: what is unfinished, known problems, what the next agent should know
 # Entries
 
 ## 2026-12-29, Codex
+Asked: fix HTTPS first and get SocialStrats indexed.
+Done: verified the HTTPS URL prefix in Search Console via existing DNS. Prepared canonical links, title and description, a short translated guide, robots.txt and sitemap.xml in wwwroot. Search parameters share the homepage canonical.
+Checked: GitHub Pages DNS check passed. Registry and Google DNS show Squarespace, but some caches still show Cloudflare. GitHub serves its default certificate. Google last crawled a 404 on Dec 23 and its Dec 29 live test failed with an invalid SSL certificate. Local static browser check at 1280 px (EN) and 390 px (SK), expanded the phone guide. JS syntax and sitemap XML passed. No live fare tests.
+Open: HTTPS enforcement still disabled as of 20:24 CET. Wait for a valid certificate, enforce HTTPS, publish, check the deployed files, submit sitemap and request indexing after a successful live test. No DNS changes or login changes made.
+
+## 2026-12-29, Codex
 Asked: understand SocialStrats before preparing for Google indexing.
 Done: reviewed the app and publishing process. Only this log changed.
 Checked: HTTP homepage returned 200 with app.js?16974f8, no canonical and no noindex. HTTP robots.txt and sitemap.xml returned 404. HTTPS failed hostname verification at all four apex IPv4 addresses. The certificate presented covered GitHub domains.

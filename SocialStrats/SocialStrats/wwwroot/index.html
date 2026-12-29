@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/leaflet@1.9.4/ https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/ https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/ https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/ https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://tiles.openfreemap.org; connect-src 'self' https://socialstrats-api.onrender.com https://tiles.openfreemap.org https://accounts.google.com/gsi/ https://www.googleapis.com; worker-src blob:; child-src blob:; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SocialStrats</title>
-<meta name="description" content="See everywhere Ryanair and Wizz Air can take you for your budget, at the times that suit you.">
+<title>Ryanair and Wizz Air flight map | SocialStrats</title>
+<link rel="canonical" href="https://socialstrats.com/">
+<meta property="og:url" content="https://socialstrats.com/">
+<meta name="description" content="Compare fares from up to four airports on one map. Choose your dates, trip length and budget to find cheap Ryanair and Wizz Air flights.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SocialStrats">
 <meta property="og:title" content="SocialStrats: see where you can fly, by price">
@@ -67,6 +69,14 @@
       <h2 id="savedTitle" hidden></h2>
       <ol class="list" id="list"></ol>
       <p class="foot"><button type="button" class="link" id="csv"></button> <button type="button" class="link" id="share"></button></p>
+      <section class="guide foot">
+        <h1 data-t="mapTitle">Ryanair and Wizz Air flight map</h1>
+        <p data-t="mapDescription">Compare fares from up to four airports on one map. Choose your dates, trip length and budget to find cheap Ryanair and Wizz Air flights.</p>
+        <details>
+          <summary data-t="howTitle">How to find a flight</summary>
+          <p data-t="howText">Try Bratislava and Vienna together. Choose a month and a stay of two to five nights, then set your budget. Greener prices mean cheaper trips. Select a destination to compare dates and open the airline’s booking page.</p>
+        </details>
+      </section>
       <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
       <div class="progress" id="progress" role="status" hidden></div>
     </div>

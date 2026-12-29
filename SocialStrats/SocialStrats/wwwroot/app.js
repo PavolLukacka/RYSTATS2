@@ -405,6 +405,8 @@ function fillSelect(select, options, value) {
 }
 function labels() {
   document.documentElement.lang = lang;
+  document.title = t('mapTitle') + ' | SocialStrats';
+  document.querySelector('meta[name="description"]').content = t('mapDescription');
   document.querySelectorAll('[data-t]').forEach(n => (n.textContent = t(n.dataset.t)));
   document.querySelectorAll('[data-label]').forEach(n => n.setAttribute('aria-label', t(n.dataset.label)));
   fillSelect($('sort'), [['price', t('byPrice')], ['date', t('byDate')], ['time', t('byTime')], ['value', t('byValue')], ['warm', t('byWarm')]], state.sort);
