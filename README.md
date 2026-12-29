@@ -16,7 +16,9 @@ Vyberiete letisko, obdobie a dĺžku pobytu a na jednej mape uvidíte všetky mi
 - **Kalendár cien** a všetky lety v daný deň, s odkazom priamo na rezerváciu.
 - **Vyberte za mňa:** tri tipy podľa ceny, počasia, času na mieste a pohodlných hodín. Bez AI, pravidlá sú vo funkcii `ranked` v `app.js`.
 - **Filtre:** rozpočet, krajina a druh cesty (pláž, mesto, pamiatky, príroda, zábava, lyžovačka).
-- **Uložené cesty** s kontrolou, či cena klesla alebo stúpla.
+- **Moje plány**: uložené cesty s poznámkou a ďalšími výdavkami, porovnanie až troch ciest a kontrola, či cena klesla alebo stúpla.
+- **Víkendy** od piatka do nedele jedným stlačením, aj len s letmi po 15:00.
+- **Dobrá cena?** Pri ceste vidno, či je cena nižšia než zvyčajne na tej trase v danom mesiaci.
 - **Angličtina, slovenčina, nemčina**, 8 mien, export do CSV, zdieľanie odkazom.
 
 ## Spustenie na počítači

@@ -65,6 +65,8 @@ async function askGoogle(url, options = {}) {
 const drive = 'https://www.googleapis.com/drive/v3/files', upload = 'https://www.googleapis.com/upload/drive/v3/files';
 const findFile = async () => (await (await askGoogle(`${drive}?spaces=appDataFolder&fields=files(id)&orderBy=createdTime&q=${encodeURIComponent(`name='${FILE}'`)}`)).json()).files[0]?.id;
 
+/** When a trip or its note last changed. */
+const stamp = f => Math.max(f.savedAt ?? 0, f.editedAt ?? 0);
 /** Trips from both sides, without those removed after they were saved. */
 function merge(mine, theirs) {
   const removed = { ...theirs.gone };
@@ -72,7 +74,7 @@ function merge(mine, theirs) {
   const byId = new Map();
   for (const f of [...mine.saved, ...theirs.saved]) {
     const id = tripId(f), known = byId.get(id);
-    if ((f.savedAt ?? 0) >= (removed[id] ?? -1) && (f.savedAt ?? 0) >= (known?.savedAt ?? -1)) byId.set(id, f);
+    if (stamp(f) >= (removed[id] ?? -1) && stamp(f) >= (known ? stamp(known) : -1)) byId.set(id, f);
   }
   for (const id of byId.keys()) delete removed[id];
   return { saved: [...byId.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)).slice(0, 50), gone: Object.fromEntries(Object.entries(removed).sort((a, b) => b[1] - a[1]).slice(0, 200)) };

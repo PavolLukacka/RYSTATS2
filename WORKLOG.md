@@ -21,6 +21,15 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-29, Claude
+Asked: weekend mode, a "good price" label, and a simple plan book to save trips and compare them, without making it too much.
+Done, all in `wwwroot`, on top of Codex's indexing commit `9f46542`, which is unchanged:
+- Weekends: `toggleWeekend`, `setEvening`, `weekendStrip`. It is the ordinary search with Friday out and Sunday back, so it needs no new state and the link can be shared. The old Thursday to Monday button in the date window now does the same.
+- Good price: `verdict` compares a trip with the middle price of the same month from the calendars that are already loaded. Under 85 % is good, over 115 % is high, and with fewer than 6 priced days it says nothing.
+- My plans is the old saved list. `note`, `extra` and `editedAt` are kept on the saved trip; `merge` in `account.js` uses the newer of `savedAt` and `editedAt`. Comparing: `picks`, `openCompare`, at most three trips.
+Checked: in Chrome with real Ryanair prices, wide, 800, 390, 375, 360 and 320 px, in sk, en and de. HTML typed into a note stays text. Not checked: Wizz Air with weekends, notes synced through Google Drive, a real phone.
+Open: not published and not pushed. Everything under "Open" below still holds.
+
 ## 2026-12-29, Codex
 Asked: fix HTTPS first and get SocialStrats indexed.
 Done: verified the HTTPS URL prefix in Search Console via existing DNS. Prepared canonical links, title and description, a short translated guide, robots.txt and sitemap.xml in wwwroot. Search parameters share the homepage canonical.

@@ -59,6 +59,7 @@
   </form>
   <section class="panel" id="panel">
     <div id="listView">
+      <div class="weekend" id="weekend" hidden></div>
       <div class="budget" id="budget">
         <p class="reach" id="reach" aria-live="polite"></p>
         <div class="themes" id="themes" role="group" data-label="themes"></div>
@@ -78,6 +79,7 @@
         </details>
       </section>
       <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
+      <div class="compareBar" id="compareBar" hidden></div>
       <div class="progress" id="progress" role="status" hidden></div>
     </div>
     <article id="detail" hidden></article>
@@ -85,6 +87,7 @@
 </div>
 <button type="button" class="viewSwitch" id="viewSwitch"></button>
 <dialog class="account" id="account"></dialog>
+<dialog class="account compare" id="compare" aria-labelledby="compareTitle"></dialog>
 <section class="cookies" id="cookies" aria-label="Cookies" hidden>
   <p><span id="cookieText"></span> <a href="privacy.html" data-t="privacy"></a></p>
   <div><button type="button" id="cookieNo"></button><button type="button" id="cookieYes"></button></div>
