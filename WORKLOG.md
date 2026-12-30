@@ -21,6 +21,19 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude: getting users without paying
+Asked: better marketing and store pictures, and ways to get users with little work and no cost.
+
+Done:
+- `app.js`: on Android phones "Install the app" now opens Google Play. iPhone and computers work as before, and inside the Play app nothing is offered (`PLAY`, `inStore`).
+- `tools/pages.py`: pages for Košice, Prague and Krakow in three languages, prices of 30 December 2026. Each page compares only the two nearest airports.
+- `tools/store/`: `shots.py` takes real screens from a local copy, `store.py` makes six store pictures per language and the banner. Results and release notes in `android/store`.
+- `docs/pouzivatelia.md`: what brings users, who does it, and a text for forums.
+
+Checked: headless Chrome as Android, iPhone, computer and as the Play app; 390 px and 1280 px.
+
+Open: **nothing is published yet**, neither the website nor the store pictures. The uncommitted `terms.html` and its line in `sitemap.xml` belong to another agent and were left alone.
+
 ## 2026-12-30, Claude (Google Play forms)
 Asked: finish Google Play. Done in Play Console: Slovak listing with icon, production release 1 (1.0) for 177 countries, reviewer sign-in details, data safety (name, e-mail, account ID, searches; not shared), target age 16+ (the user's choice), `com.socialstrats.app` registered under the verified developer.
 Live: `REVIEW_CODE` set on Render by the user, price server and both pages at `5228eae`. Google's link service knows both app keys.
