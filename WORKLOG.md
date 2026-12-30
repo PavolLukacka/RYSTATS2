@@ -24,7 +24,7 @@ Open: what is unfinished, known problems, what the next agent should know
 ## 2026-12-30, Claude (Google Play forms)
 Asked: finish Google Play. Done in Play Console: Slovak listing with icon, production release 1 (1.0) for 177 countries, reviewer sign-in details, data safety (name, e-mail, account ID, searches; not shared), target age 16+ (the user's choice), `com.socialstrats.app` registered under the verified developer.
 Live: `REVIEW_CODE` set on Render by the user, price server and both pages at `5228eae`. Google's link service knows both app keys.
-Open: the reviewer code has not been tried on the live page yet; after that press "Send for review" in Play Console. The code must stay on Render while Google reviews updates.
+Sent for review and public release on 2026-12-30 at the user's request; it goes public by itself once Google approves. Open: the reviewer code has still not been tried on the live page. The code must stay on Render while Google reviews updates.
 Rule: if sign-in or the data we handle changes (for example sign-in by e-mail), update data safety in Play Console and `privacy.html` too.
 
 ## 2026-12-30, Claude (reviewer access)
