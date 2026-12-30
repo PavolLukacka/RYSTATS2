@@ -27,6 +27,8 @@ Done, map: with the same airports the view stays. Earlier prices wait pale (`sta
 Done, My plans: next trip large with a countdown, others by month, past ones folded. Price change next to the price. Removing can be undone. Compare is a mode of its own instead of a tick on every card.
 Done, times: one strip per direction, for take-off or landing. `carried` works out the other end from the shortest and longest flight on the map. Older links with both keep take-off. No change on the price server.
 Checked: Edge without a window, 1440, 390 and 320 px, en, sk, de, real Ryanair fares as stand-ins; all browser checks and unit tests passed.
+Publishing: for a few minutes the live page was broken. Right after the deploy Cloudflare still gave the old `i18n.js` and kept it under the new version address for a year. Published again with the mark `0790a92b`.
+**After every deploy, fetch each versioned address (`i18n.js?mark`) and compare it. If one is old, publish the same files again under a new mark.** Better: upload the files first, switch the pages second.
 Open: not tried on a real phone or with a real Google account.
 
 ## 2026-12-30, Claude (several months, language menu back)
