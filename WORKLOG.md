@@ -40,6 +40,13 @@ Rule: do not change the address of the icon (`favicon.ico?2`), Google wants it s
 Checked: icon links on all pages answer 200 on a local copy, wide and 390 px.
 Open: after publishing, ask for the home page again in Search Console, then wait.
 
+## 2026-12-30, Codex
+Asked: use multiple agents to implement weekend travel, recommendations, first use and better localized Play screenshots.
+Done: 0b16890 adds a Friday–Sunday or flexible choice before the first fare search, manual/nearest/example airports, weekend shortcut, stay duration and sort, retry on empty exact weekends, and a Pick for me alternative within budget. No new airline calls for ranking. Compare same-length returns with at least four extra hours, capped at 25% premium. Shared searches bypass onboarding. No changes to sign-in requirements. Agents worked in isolated copies and the integration was done on rework.
+Done: fd0b9c0 updates android/store and adds tools/market-art.cjs. Use four raw phone captures per language (map, list, detail, recommendations) named sk-1.png through sk-4.png etc. Preview in android/store/weekend-preview.jpg.
+Checked: node --test tools/pick-return.test.cjs (4 pass), JS syntax, manifest, translations, Chrome 390 and 1360 in sk/en/de with real cached Ryanair Friday–Sunday results (BTS, STN, FMM) and stubbed other services. Checked onboarding, shared links, time sort, three picks and shortcut. 12 phone images at 1080x1920, three banners at 1024x500. No index or generated home page content changes.
+Open: not deployed or submitted to Play. Check physical Android, signed-in features and live Wizz separately. Times use rounded local arrival-to-departure hours, not sightseeing time. Fares are examples and change. Publish the PWA before replacing store artwork.
+
 ## 2026-12-30, Claude (Google Play forms)
 Asked: finish Google Play. Done in Play Console: Slovak listing with icon, production release 1 (1.0) for 177 countries, reviewer sign-in details, data safety (name, e-mail, account ID, searches; not shared), target age 16+ (the user's choice), `com.socialstrats.app` registered under the verified developer.
 Live: `REVIEW_CODE` set on Render by the user, price server and both pages at `5228eae`. Google's link service knows both app keys.
