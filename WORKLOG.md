@@ -21,6 +21,14 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (several months, language menu back)
+Asked: the flags in the language menu were gone from the live page; several months should switch on and off under When.
+Found: `main` was published without `nav-login-update`, which had the menu. Both are joined here now.
+**Publish from this branch, or merge it into `main` first.** Otherwise the menu, the sign-in button, page updates and the smooth route disappear again.
+Done: `state.when` may hold several months ("2027-01,2027-02,2027-05"). `windows` makes stretches without a gap and `eachWindow` asks for each one after another, so nothing from the months between turns up. Turning the last month off goes back to the next three months. No change on the price server.
+Checked: Edge without a window at 1440 and 390 px with stand-in services: on, off, reload, shared link, both stretches asked, flags in en, sk, de. The real price server answered for two separate stretches.
+Open: many separate months mean more questions to the airlines and a longer search. Not checked with a real Google account or phone.
+
 ## 2026-12-30, Claude (languages with flags, sign-in, app updates, route line)
 Asked: a nicer language dropdown with flags, proper sign-in, the phone app updating with the website, a smooth line to the destination. All on a new branch, `nav-login-update`.
 Done:

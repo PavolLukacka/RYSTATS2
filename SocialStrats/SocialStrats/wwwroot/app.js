@@ -61,19 +61,21 @@ function clean(s) {
   const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
   const list = v => (Array.isArray(v) ? v : []);
   const from = [...new Set(list(s.from).map(c => String(c).toUpperCase()).filter(c => /^[A-Z]{3}$/.test(c)))].slice(0, 4);
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(s.when) && s.when >= today.slice(0, 7) && s.when <= LAST_MONTH;
+  const months = [...new Set(String(s.when).split(',').filter(m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m >= today.slice(0, 7) && m <= LAST_MONTH))].sort().join();
   const dates = /^(\d{4}-\d\d-\d\d)_(\d{4}-\d\d-\d\d)$/.exec(s.when);
   const exact = dates && !dates.slice(1).some(d => isNaN(day(d))) && dates[1] >= today && dates[2] >= dates[1] && dates[2].slice(0, 7) <= LAST_MONTH;
   const days = v => [...new Set(list(v).map(Number).filter(d => d >= 1 && d <= 7))].sort();
   const span = v => { const [a, b] = list(v).map(Number); return a >= 0 && b <= DAY && a < b && (a > 0 || b < DAY) ? [a, b] : null; };
   const [n1, n2] = list(s.nights).map(Number);
   return {
-    from, home: pick(s.home, ['any', 'same'], 'any'), airlines: pick(s.airlines, ['all', ...Object.keys(AIRLINES)], 'all'), trip: pick(s.trip, ['return', 'oneway'], 'return'), when: month || exact ? s.when : pick(String(s.when), ['3', '6'], '3'),
+    from, home: pick(s.home, ['any', 'same'], 'any'), airlines: pick(s.airlines, ['all', ...Object.keys(AIRLINES)], 'all'), trip: pick(s.trip, ['return', 'oneway'], 'return'), when: months || (exact ? s.when : pick(String(s.when), ['3', '6'], '3')),
     nights: n1 >= 1 && n2 >= n1 && n2 <= MAX_NIGHTS ? [n1, n2] : [...defaults.nights], outDays: days(s.outDays), backDays: days(s.backDays),
     ...Object.fromEntries(TIMES.map(k => [k, span(s[k])])),
     currency: pick(s.currency, CURRENCIES, 'EUR'), sort: pick(s.sort, SORTS, 'price'),
   };
 }
+/** "Jan – Feb, May" for several months. */
+const monthsText = runs => runs.map(x => { const [a, b] = [x.start, x.end].map(d => new Intl.DateTimeFormat(locale(), { month: 'short', timeZone: 'UTC' }).format(day(d))); return a === b ? a : `${a} – ${b}`; }).join(', ');
 const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
 const spanText = v => (v ? v.map(hhmm).join('-') : '');
 function fromLink(p) {
@@ -292,9 +294,25 @@ async function api(path, query, signal) {
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
 }
+/** The months picked under When, in order. Empty for "next 3 months" and for exact dates. */
+const pickedMonths = () => (/^\d{4}-\d\d(,|$)/.test(state.when) ? state.when.split(',') : []);
+/** Picked months as stretches without a gap: January, February and May are two. Each one is a search of its own, so nothing from March turns up. */
+function windows() {
+  const runs = [];
+  for (const m of pickedMonths()) { const last = runs.at(-1); if (last && addMonths(last[1], 1) === m) last[1] = m; else runs.push([m, m]); }
+  return runs.length ? runs.map(([a, b]) => ({ start: a + '-01', end: addDays(addMonths(b, 1) + '-01', -1) })) : [range()];
+}
+/** Asks the same for every stretch, one after another: the airlines allow few requests. */
+async function eachWindow(path, query, spans, signal) {
+  const out = [];
+  for (const span of spans) out.push(await api(path, { ...query, ...span }, signal));
+  return out;
+}
+/** From the first day searched to the last. */
 function range() {
   if (state.when.includes('_')) { const [start, end] = state.when.split('_'); return { start, end, backBy: end }; }
-  if (state.when.length === 7) return { start: state.when + '-01', end: addDays(addMonths(state.when, 1) + '-01', -1) };
+  const months = pickedMonths();
+  if (months.length) return { start: months[0] + '-01', end: addDays(addMonths(months.at(-1), 1) + '-01', -1) };
   return { start: today, end: iso(new Date(Date.UTC(now.getFullYear(), now.getMonth() + Number(state.when), now.getDate()))) };
 }
 
@@ -330,12 +348,12 @@ async function pairUp(signal, key) {
   if (!anyHome() && !anyAirline()) return;
   const queue = places.filter(p => p.same.length > 1).sort((a, b) => !!b.mixed - !!a.mixed || a.fares[0].price - b.fares[0].price).slice(0, 24);
   if (!queue.length) return;
-  const mine = (pairing = { done: 0, all: queue.length }), next = [...queue];
+  const mine = (pairing = { done: 0, all: queue.length }), next = [...queue], spans = windows();
   const show = () => { if (open || tips != null || showSaved) return renderProgress(); holdOrder = true; render(); holdOrder = false; };
   await Promise.all([1, 2, 3].map(async () => {
     while (next.length && pairing === mine) {
       const p = next.shift();
-      try { p.mixed = (await api('mixed', { ...asked, to: p.key }, signal)).trip; } catch (e) { if (e.status === 503 || signal.aborted) next.length = 0; }
+      try { p.mixed = (await eachWindow('mixed', { ...asked, to: p.key }, spans, signal)).map(x => x.trip).filter(Boolean).sort((a, b) => a.price - b.price)[0] ?? null; } catch (e) { if (e.status === 503 || signal.aborted) next.length = 0; }
       if (signal.aborted) return;
       mine.done++; blend(p); show();
     }
@@ -359,6 +377,7 @@ async function search(keepFilters = false) {
   const days = list => list.map(d => WEEKDAYS[d - 1]).join(',');
   const query = { from: state.from.join(','), ...range(), trip: state.trip, currency: state.currency, lang, outDays: days(state.outDays), outTakeOff: spanText(state.outOff), outLand: spanText(state.outLand) };
   if (state.trip === 'return') Object.assign(query, { nightsMin: state.nights[0], nightsMax: state.nights[1], backDays: days(state.backDays), backTakeOff: spanText(state.backOff), backLand: spanText(state.backLand) });
+  const spans = windows();
   asked = query;
   if (state.airlines !== 'all') query.airlines = state.airlines;
   if (state.trip === 'return' && state.home === 'same') query.home = 'same';
@@ -392,7 +411,7 @@ async function search(keepFilters = false) {
       while (next.length) {
         const [from, to] = next.shift();
         try {
-          const fares = await api('wizz/fares', { ...query, from, to: to.join(','), airlines: 'W6' }, mine.signal);
+          const fares = (await eachWindow('wizz/fares', { ...query, from, to: to.join(','), airlines: 'W6' }, spans, mine.signal)).flat();
           if (mine.signal.aborted) return;
           fresh.set('W6' + from, [...fresh.get('W6' + from).filter(f => !to.includes(f.to)), ...fares]);
           to.forEach(c => checked.add(from + c));
@@ -411,7 +430,7 @@ async function search(keepFilters = false) {
   const airlineJobs = [
     ...on('FR').map(async from => {
       try {
-        const fares = await api('fares', { ...query, from, airlines: 'FR' }, mine.signal);
+        const fares = (await eachWindow('fares', { ...query, from, airlines: 'FR' }, spans, mine.signal)).flat();
         if (mine.signal.aborted) return;
         fresh.set('FR' + from, fares);
         job.found.push([from, new Set(fares.map(f => f.to)).size]);
@@ -426,7 +445,8 @@ async function search(keepFilters = false) {
     ...(on('W6').length ? [(async () => {
       await Promise.all(on('W6').map(async from => {
         try {
-          const first = await api('wizz/places', { ...query, from, airlines: 'W6' }, mine.signal);
+          const parts = await eachWindow('wizz/places', { ...query, from, airlines: 'W6' }, spans, mine.signal);
+          const first = { fares: parts.flatMap(x => x.fares), complete: parts.every(x => x.complete), places: [...new Set(parts.flatMap(x => x.places))] };
           fresh.set('W6' + from, first.fares);
           if (first.complete) complete.add(from);
           wizz.set(from, first.places.filter(to => !state.from.includes(to)));
@@ -436,7 +456,7 @@ async function search(keepFilters = false) {
       job.waiting = job.waiting.filter(c => flies('FR', c) && !fresh.has('FR' + c));
       const next = [], lists = [...wizz.values()];
       for (let i = 0; lists.some(l => l.length > i); i += 3) for (const [from, l] of wizz) if (l.length > i) next.push([from, l.slice(i, i + 3)]);
-      const months = Math.ceil((nightsBetween(query.start, query.end) + state.nights[1]) / 42), step = Math.max(4, Math.floor(13 / months));
+      const months = spans.reduce((n, x) => n + Math.ceil((nightsBetween(x.start, x.end) + state.nights[1]) / 42), 0), step = Math.max(spans.length > 1 ? 2 : 4, Math.floor(13 / months));
       show(); refit();
       await sweep(next.splice(0, step));
       if (mine.signal.aborted) return;
@@ -592,7 +612,7 @@ function summaries() {
   if (state.trip === 'oneway' && state.sort === 'stay') { state.sort = 'price'; $('sort').value = 'price'; }
   if (stayOption) stayOption.hidden = state.trip === 'oneway';
   const { when } = state, days = isWeekend() ? weekday(5) + '–' + weekday(7) : state.outDays.map(d => weekday(d)).join(', ');
-  const span = when.includes('_') ? when.split('_').map(d => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(day(d))).join(' – ') : when.length === 7 ? monthName(when) : t('next' + when);
+  const span = when.includes('_') ? when.split('_').map(d => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(day(d))).join(' – ') : when.length === 7 ? monthName(when) : when.includes(',') ? monthsText(windows()) : t('next' + when);
   $('whenText').textContent = days ? `${span}, ${days}` : span;
   const [a, b] = state.nights;
   $('tripText').textContent = state.trip === 'oneway' ? t('oneway') : `${t('return')}, ${a === b ? nights(a) : `${a} – ${nights(b)}`}`;
@@ -667,6 +687,8 @@ function again(draw, id) {
 function whenPop() {
   const set = change => { Object.assign(state, change); again(whenPop, 'whenPop'); tripPop(); searchSoon(); };
   const months = Array.from({ length: 12 }, (_, i) => addMonths(today.slice(0, 7), i));
+  // Each month switches on and off by itself. With the last one off the search goes back to the next three months
+  const picked = pickedMonths(), flip = m => (picked.includes(m) ? picked.filter(x => x !== m) : [...picked, m]).sort().join() || '3';
   const isReturn = state.trip === 'return', exact = state.when.includes('_') ? state.when.split('_') : ['', ''];
   const dateField = (label, i) => {
     const input = el('input', { type: 'date', min: i ? exact[0] || today : today, max: addDays(addMonths(LAST_MONTH, 1) + '-01', -1), value: exact[i] });
@@ -684,7 +706,7 @@ function whenPop() {
   }));
   $('whenPop').replaceChildren(
     el('div', { className: 'opts two' }, ...['3', '6'].map(v => choice(t('next' + v), state.when === v, () => set({ when: v })))),
-    el('div', { className: 'opts four' }, ...months.map(m => choice(new Intl.DateTimeFormat(locale(), { month: 'short', timeZone: 'UTC' }).format(day(m + '-01')), state.when === m, () => set({ when: m })))),
+    el('h3', {}, t('months')), el('div', { className: 'opts four', role: 'group', 'aria-label': t('months') }, ...months.map(m => choice(new Intl.DateTimeFormat(locale(), { month: 'short', timeZone: 'UTC' }).format(day(m + '-01')), picked.includes(m), () => set({ when: flip(m) })))),
     el('h3', {}, t('exact')), el('div', { className: 'dates' }, dateField('leaveFrom', 0), dateField(isReturn ? 'backByLabel' : 'latest', 1)),
     el('h3', {}, t('leaveOn')), week('outDays'),
     ...(isReturn ? [el('h3', {}, t('backOn')), week('backDays'),
@@ -1397,7 +1419,7 @@ function monthSearch(title, hint, fields, wait, find) {
   if (!state.from.length) return toast(t('noFrom'));
   const start = el('select'), when = el('select');
   fillSelect(start, state.from.map(c => [c, cityOf(c)]), state.from[0]);
-  fillSelect(when, months.map(m => [m, monthName(m)]), meet.month || (months.includes(state.when) ? state.when : months[1]));
+  fillSelect(when, months.map(m => [m, monthName(m)]), meet.month || (pickedMonths()[0] ?? months[1]));
   const out = el('div', { className: 'meetings', 'aria-live': 'polite' }), go = el('button', { type: 'submit', className: 'button' }, t('meetGo'));
   const submit = async e => {
     e.preventDefault();
@@ -1563,8 +1585,8 @@ function openDetail(f) {
 async function loadPairs(place) {
   if (open?.place !== place || place.pairs) return;
   let list = null;
-  const from = asked;
-  try { list = await twice(() => ask('combinations', { ...from, to: place.key })); } catch { /* shown below the table */ }
+  const from = asked, spans = windows();
+  try { list = await twice(async () => { const all = []; for (const span of spans) all.push(...await ask('combinations', { ...from, ...span, to: place.key })); return all; }); } catch { /* shown below the table */ }
   if (list && places.includes(place)) {
     place.pairs = list;
     const best = list.filter(split).sort((a, b) => a.price - b.price)[0];
