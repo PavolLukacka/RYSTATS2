@@ -385,6 +385,8 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .offer button.yes { background: var(--accent); color: #fff; }
 
 /* Weekends */
+.stayLength { display: block; margin-top: 6px; color: var(--accent); font-size: 14px; font-weight: 700; }
+.themes button:first-child:not([aria-pressed=true]) { color: var(--accent); box-shadow: inset 0 0 0 1px currentColor; }
 .weekend { padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
 .stripTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .stripTop .link { flex: none; margin: 0; }
@@ -708,7 +710,14 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .hello li::before { content: counter(step); position: absolute; left: 0; top: 11px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--wash); color: var(--accent-ink); font-weight: 700; }
 .hello li b, .hello li span { display: block; }
 .hello li span { color: var(--soft); font-size: 14.5px; }
+.helloModes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 20px; }
+.helloModes label { display: grid; gap: 3px; align-content: start; border: 1px solid var(--line); padding: 12px; border-radius: 14px; cursor: pointer; }
+.helloModes label:has(:checked) { background: var(--wash); color: var(--accent-ink); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.helloModes input { width: 17px; height: 17px; accent-color: var(--accent); margin-bottom: 4px; }
+.helloModes span { font-size: 14px; color: var(--soft); }
 .hello .button { width: 100%; }
+.helloModes ~ .button:last-child { background: transparent; color: var(--accent-ink); padding: 8px 0; }
+.helloModes ~ .button:last-child:hover { text-decoration: underline; }
 .hello .button + .button { margin-top: 10px; }
 @media (max-width: 760px) { .account.hello { padding: 0 20px 20px; } .hello .scene { margin: 0 -20px; } .hello svg { height: min(120px, 11vh); } .hello h2 { margin-top: 18px; font-size: 21px; } .hello li { padding-block: 6px; } .hello li::before { top: 8px; } }
 /* Room kept while the page loads, so nothing jumps */
