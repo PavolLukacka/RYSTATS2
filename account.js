@@ -141,13 +141,14 @@ function askImportGuest(guestSaved, guestGone) {
     el('button', { type: 'button', className: 'link', onclick: () => finish(false) }, t('importSeparate')));
   if (!box.open) box.showModal();
 }
-async function signIn({ credential }) {
+async function signIn({ credential, code }) {
   const prevKey = planKey;
   const guestSaved = !prevKey ? store.get('ss2-saved', []) : [];
   const guestGone = !prevKey ? store.get('ss6-gone', {}) : {};
   try {
     await ensureAwake();
-    const r = await fetch(`${SERVER}api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
+    const r = await fetch(`${SERVER}api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(code ? { code } : { credential }) });
+    if (code && r.status === 401) return toast(t('reviewWrong'));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const { token, until, name } = await r.json();
     session = { token, until }; store.set('ss7-session', session);
@@ -157,7 +158,7 @@ async function signIn({ credential }) {
   showSaved = false;
   closeDetail(false);
   $('account').close(); accountButton(); timePop(); render();
-  toast(t('signedIn')); if (premium.offered) loadPremium();
+  toast(t('signedIn')); if (premium.offered || inStore) loadPremium();
   const knownIds = new Set(saved.map(tripId));
   const extraGuest = Array.isArray(guestSaved) ? guestSaved.filter(f => !knownIds.has(tripId(f))) : [];
   if (extraGuest.length) askImportGuest(extraGuest, {});
@@ -177,7 +178,7 @@ function dropSession(clearAccountLocal = false) {
   if (showSaved) closeDetail(false);
   showSaved = false;
   loadPlansBucket(null);
-  if (premium.offered) premium.active = false;
+  if (premium.offered || inStore) premium.active = false;
   accountButton(); timePop(); if (open) renderDetail(); else render();
 }
 async function useDrive() {
@@ -257,11 +258,20 @@ function openAccount() {
     ] : [
       el('p', { className: 'small' }, t('googleCookies')),
       el('div', { id: 'googleButton' }, el('button', { type: 'button', className: 'google', onclick: showGoogleButton }, googleMark(), el('span', {}, t('withGoogle')))),
+      ...(inStore ? [reviewEntry()] : []),
     ]),
     el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')),
     el('p', { className: 'small legal' }, ...(TERMS ? ['terms', 'privacy'] : ['privacy']).map(k => el('a', { href: `${k}.html#${lang}`, target: '_blank', rel: 'noopener' }, t(k)))));
   if (!$('account').open) $('account').showModal();
   if (!user && consent.get() === 'all') showGoogleButton();
+}
+/** Google Play checks the app without a Google account of its own, so it gets a code. The server decides whether it is right (REVIEW_CODE). */
+function reviewEntry() {
+  const code = el('input', { type: 'password', id: 'reviewCode', autocomplete: 'off', maxLength: 200, required: true });
+  const form = el('form', { className: 'review', hidden: true, onsubmit(e) { e.preventDefault(); signIn({ code: code.value }); } },
+    el('label', { htmlFor: 'reviewCode' }, t('reviewCode')), code, el('button', { type: 'submit', className: 'button' }, t('signIn')));
+  const more = el('button', { type: 'button', className: 'link', onclick() { more.hidden = true; form.hidden = false; code.focus(); } }, t('review'));
+  return el('div', {}, more, form);
 }
 function googleMark() {
   const box = el('span', { 'aria-hidden': 'true' });
