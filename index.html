@@ -23,7 +23,8 @@
 <meta property="og:image:alt" content="Map of Europe with flight prices from Bratislava, coloured green to red">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#25224f">
-<link rel="icon" href="favicon.ico?2" sizes="32x32">
+<link rel="icon" href="favicon.ico?2" sizes="16x16 32x32 48x48 96x96">
+<link rel="icon" href="android-chrome-192x192.png?2" sizes="192x192" type="image/png">
 <link rel="icon" href="logo.svg?2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?2">
 <link rel="manifest" href="manifest.webmanifest">
@@ -32,7 +33,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap" media="print">
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preload" href="places.json" as="fetch" crossorigin>
-<link rel="stylesheet" href="app.css?3f21c1c">
+<link rel="stylesheet" href="app.css?7746022">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://socialstrats.com/#org","name":"SocialStrats","url":"https://socialstrats.com/","logo":"https://socialstrats.com/android-chrome-512x512.png"},{"@type":"WebSite","@id":"https://socialstrats.com/#site","name":"SocialStrats","url":"https://socialstrats.com/","publisher":{"@id":"https://socialstrats.com/#org"},"inLanguage":["en","sk","de"]},{"@type":"WebApplication","name":"SocialStrats","url":"https://socialstrats.com/","applicationCategory":"TravelApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"publisher":{"@id":"https://socialstrats.com/#org"}}]}</script>
 </head>
 <body class="atTop">
@@ -40,6 +41,7 @@
   <a href="./" aria-label="SocialStrats"><img src="logo.svg?2" alt="" width="36" height="36"></a>
   <button type="button" id="miniOpen"><b id="miniFrom"></b><span id="miniWhen"></span></button>
   <button type="button" id="miniSaved" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h12v17l-6-4.500-6 4.500z"/></svg><span id="miniCount"></span></button>
+  <button type="button" id="miniAccount" hidden></button>
 </header>
 <main class="mapWrap"><div id="map"></div><div id="mapKey" hidden></div></main>
 <div class="shell">
@@ -58,7 +60,7 @@
     <div class="tools">
       <button type="button" id="savedButton" aria-pressed="false"></button>
       <select id="currency" data-label="currency"></select>
-      <select id="lang" data-label="language"><option value="en">EN</option><option value="sk">SK</option><option value="de">DE</option></select>
+      <div class="langPick" id="langPick"><button type="button" id="langButton" aria-haspopup="menu" aria-expanded="false" aria-controls="langMenu"></button><div class="langMenu" id="langMenu" role="menu" data-label="language" hidden></div></div>
       <button type="button" id="accountButton" hidden></button>
     </div>
     <div class="sheetEnd"><button type="button" class="button" id="searchDone"></button></div>
@@ -86,7 +88,7 @@
           <summary data-t="howTitle">How to find a flight</summary>
           <p data-t="howText">Try Bratislava and Vienna together. Choose a month and a stay of two to five nights, then set your budget. Greener prices mean cheaper trips. Select a destination to compare dates and open the airline’s booking page.</p>
         </details>
-        <p id="cityPages"><a href="cheap-flights-from-bratislava/">Cheap flights from Bratislava</a> <a href="cheap-flights-from-vienna/">Cheap flights from Vienna</a> <a href="cheap-flights-from-budapest/">Cheap flights from Budapest</a></p>
+        <p id="cityPages"><a href="cheap-flights-from-bratislava/">Cheap flights from Bratislava</a> <a href="cheap-flights-from-vienna/">Cheap flights from Vienna</a> <a href="cheap-flights-from-budapest/">Cheap flights from Budapest</a> <a href="cheap-flights-from-kosice/">Cheap flights from Košice</a> <a href="cheap-flights-from-prague/">Cheap flights from Prague</a> <a href="cheap-flights-from-krakow/">Cheap flights from Krakow</a></p>
         <p id="langPages"><a href="./" lang="en">English</a> <a href="mapa-letov/" lang="sk">Slovenčina</a> <a href="flugkarte/" lang="de">Deutsch</a></p>
       </section>
       <p class="foot"><span id="key"></span> <span data-t="notAffiliated"></span> <a href="privacy.html" data-t="privacy"></a> <a href="terms.html" id="termsLink" data-t="terms" hidden></a> <button type="button" class="link" id="install" data-t="install" hidden></button> <button type="button" class="link" id="helloAgain" data-t="helloAgain"></button> <button type="button" class="link" id="cookieChange" data-t="cookies"></button></p>
@@ -109,11 +111,12 @@
   <div><button type="button" id="cookieNo"></button><button type="button" id="cookieYes"></button></div>
 </section>
 <section class="offer" id="offer" role="status" hidden></section>
+<section class="offer update" id="update" role="status" hidden></section>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="i18n.js?3f21c1c"></script>
-<script src="mapstyle.js?3f21c1c"></script>
-<script src="app.js?3f21c1c"></script>
-<script src="account.js?3f21c1c"></script>
+<script src="i18n.js?7746022"></script>
+<script src="mapstyle.js?7746022"></script>
+<script src="app.js?7746022"></script>
+<script src="account.js?7746022"></script>
 </body>
 </html>
