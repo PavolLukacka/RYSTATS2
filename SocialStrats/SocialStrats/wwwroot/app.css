@@ -535,6 +535,11 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   .seg:is(.seg-when, .seg-trip, .seg-times) .open { min-height: 46px; }
   .seg:is(.seg-when, .seg-trip, .seg-times) .open b { max-width: none; }
 }
+/* A tablet held upright: the zoom buttons stand above the price key, which would otherwise be under them. */
+@media (max-width: 980px) and (min-width: 761px) {
+  .leaflet-touch .leaflet-bar, .leaflet-bar { margin-bottom: 78px !important; }
+  #mapKey { right: 16px; gap: 6px 12px; flex-wrap: wrap; justify-content: center; white-space: nowrap; }
+}
 /* Phone: one slim bar, then the map, then the list as a sheet over it. The search opens over everything. */
 .mini, .viewSwitch, .sheetTop, .sheetEnd { display: none; }
 @media (max-width: 760px) {
