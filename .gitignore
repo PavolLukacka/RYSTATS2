@@ -11,3 +11,6 @@ tools/security/*.pem
 tools/security/stand/
 /page.zip
 tools/social/out/
+/page/
+/web/.wrangler/
+/web/.dev.vars

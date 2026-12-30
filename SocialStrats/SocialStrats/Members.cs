@@ -7,8 +7,8 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 /// <summary>
-/// Who may use everything. Anyone can search, but the costly answers need a Google sign-in, which keeps bots from using them up.
-/// There is no list of users: the visitor carries a signed pass. Without GOOGLE_ID nothing is locked, as in the desktop app.
+/// Who may use everything. Anyone can search, but the costly answers need a sign-in, which keeps bots from using them up.
+/// Google proves who somebody is, or our own accounts do (web/accounts.js, on socialstrats.com). There is no list of users here: the visitor carries a signed pass. Without GOOGLE_ID nothing is locked, as in the desktop app.
 /// </summary>
 class Members(IConfiguration settings, IHttpClientFactory http)
 {
@@ -17,6 +17,8 @@ class Members(IConfiguration settings, IHttpClientFactory http)
 
     readonly string googleId = settings["GOOGLE_ID"] ?? "";
     readonly string keysAt = settings["GOOGLE_KEYS"] ?? "https://www.googleapis.com/oauth2/v3/certs";
+    // Our own accounts sign their proofs too, and this is where their public key is.
+    readonly string accounts = settings["ACCOUNTS_SITE"] ?? "https://socialstrats.com", accountKeysAt = settings["ACCOUNTS_KEYS"] ?? "https://socialstrats.com/api/account/keys";
     // Without a SESSION_KEY everyone has to sign in again after a restart.
     readonly SymmetricSecurityKey ours = new(settings["SESSION_KEY"] is { Length: >= 32 } s ? SHA256.HashData(Encoding.UTF8.GetBytes(s)) : RandomNumberGenerator.GetBytes(32));
     readonly JsonWebTokenHandler tokens = new() { MapInboundClaims = false };
@@ -26,8 +28,7 @@ class Members(IConfiguration settings, IHttpClientFactory http)
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> gifted = new();
     // One code for the people at Google Play who check the app, because they cannot use anyone's Google account. Empty means off.
     readonly string review = settings["REVIEW_CODE"] is { Length: >= 20 } r ? r : "";
-    IList<SecurityKey> googleKeys = [];
-    DateTime fetched;
+    readonly Dictionary<string, (IList<SecurityKey> Keys, DateTime Fetched)> known = [];
 
     public bool Required => googleId != "";
 
@@ -62,26 +63,28 @@ class Members(IConfiguration settings, IHttpClientFactory http)
         return member;
     }
 
-    /// <summary>Swaps Google's proof of who someone is for a pass of our own. Null when the proof is not good.</summary>
+    /// <summary>Swaps a proof of who someone is, from Google or from our own accounts, for a pass of our own. Null when the proof is not good.</summary>
     public async Task<object?> SignInAsync(string? proof, CancellationToken ct)
     {
         if (!Required || proof is not { Length: > 0 and < 5000 }) return null;
-        var rules = new TokenValidationParameters
-        {
-            ValidIssuers = ["https://accounts.google.com", "accounts.google.com"], ValidAudience = googleId,
-            ValidAlgorithms = [SecurityAlgorithms.RsaSha256], IssuerSigningKeys = await KeysAsync(TimeSpan.FromHours(6), ct),
-        };
+        // Who signed it only chooses the rules. Each side has its own keys, algorithm and audience, so neither can pass for the other.
+        var ownAccount = tokens.CanReadToken(proof) && IssuerOf(proof) == accounts;
+        var keysFrom = ownAccount ? accountKeysAt : keysAt;
+        var rules = ownAccount
+            ? new TokenValidationParameters { ValidIssuer = accounts, ValidAudience = "socialstrats-api", ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256], ClockSkew = TimeSpan.FromMinutes(1) }
+            : new TokenValidationParameters { ValidIssuers = ["https://accounts.google.com", "accounts.google.com"], ValidAudience = googleId, ValidAlgorithms = [SecurityAlgorithms.RsaSha256] };
+        rules.IssuerSigningKeys = await KeysAsync(keysFrom, TimeSpan.FromHours(6), ct);
         var found = await tokens.ValidateTokenAsync(proof, rules);
-        if (found.Exception is SecurityTokenSignatureKeyNotFoundException)   // Google changes its keys now and then
+        if (found.Exception is SecurityTokenSignatureKeyNotFoundException)   // keys change now and then
         {
-            rules.IssuerSigningKeys = await KeysAsync(TimeSpan.FromMinutes(1), ct);
+            rules.IssuerSigningKeys = await KeysAsync(keysFrom, TimeSpan.FromMinutes(1), ct);
             found = await tokens.ValidateTokenAsync(proof, rules);
         }
         if (!found.IsValid || found.ClaimsIdentity.FindFirst("sub")?.Value is not { Length: > 0 } person) return null;
 
         // The pass holds a code made from the account number, not the number, name or e-mail.
-        var claims = new List<Claim> { new("sub", Code(person)) };
-        if (found.ClaimsIdentity.FindFirst("email_verified")?.Value is "true" or "True" && found.ClaimsIdentity.FindFirst("email")?.Value is { Length: > 0 } mail
+        var claims = new List<Claim> { new("sub", Code(ownAccount ? "account:" + person : person)) };
+        if (!ownAccount && found.ClaimsIdentity.FindFirst("email_verified")?.Value is "true" or "True" && found.ClaimsIdentity.FindFirst("email")?.Value is { Length: > 0 } mail
             && Code("mail:" + mail.ToLowerInvariant()) is var gift && Free().Contains(gift)) claims.Add(new("free", gift));
         return Pass(claims, found.ClaimsIdentity.FindFirst("name")?.Value);
     }
@@ -106,17 +109,16 @@ class Members(IConfiguration settings, IHttpClientFactory http)
         return new { token = pass, until = new DateTimeOffset(until).ToUnixTimeMilliseconds(), name };
     }
 
-    async Task<IList<SecurityKey>> KeysAsync(TimeSpan age, CancellationToken ct)
+    string? IssuerOf(string proof) { try { return tokens.ReadJsonWebToken(proof).Issuer; } catch (ArgumentException) { return null; } }
+
+    async Task<IList<SecurityKey>> KeysAsync(string from, TimeSpan age, CancellationToken ct)
     {
         await fetching.WaitAsync(ct);
         try
         {
-            if (googleKeys.Count == 0 || DateTime.UtcNow - fetched > age)
-            {
-                googleKeys = new JsonWebKeySet(await http.CreateClient(Courier.HttpName).GetStringAsync(keysAt, ct)).GetSigningKeys();
-                fetched = DateTime.UtcNow;
-            }
-            return googleKeys;
+            if (!known.TryGetValue(from, out var had) || had.Keys.Count == 0 || DateTime.UtcNow - had.Fetched > age)
+                known[from] = had = (new JsonWebKeySet(await http.CreateClient(Courier.HttpName).GetStringAsync(from, ct)).GetSigningKeys(), DateTime.UtcNow);
+            return had.Keys;
         }
         finally { fetching.Release(); }
     }

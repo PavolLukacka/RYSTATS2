@@ -1,0 +1,9 @@
+{
+  "name": "socialstrats",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../page", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none", "run_worker_first": ["/api/account/*"] },
+  "durable_objects": { "bindings": [{ "name": "ACCOUNTS", "class_name": "Accounts" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Accounts"] }],
+  "vars": { "SITE": "https://socialstrats.com", "ACCOUNTS_OPEN": "false", "ACCOUNTS_IN_STORE": "false" }
+}

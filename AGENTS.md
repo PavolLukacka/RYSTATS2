@@ -24,7 +24,7 @@ Details, in Slovak: `docs/architektura.md`, `docs/api.md`, `docs/nasadenie.md`, 
 - **Page code:** `app.js` and `account.js` share one scope, so top-level names must differ. Build elements with `el()`, which puts text in as text. Never put data into `innerHTML`.
 - **Content-Security-Policy:** it sits in a meta tag in `index.html`. A new outside address must be added there. Files from jsDelivr have checksums in `loadMap`, so a new version needs a new checksum.
 - **Locks:** what needs signing in is enforced on the server (`full` group and `HasTimes` in `Program.cs`), not only on the page.
-- **Secrets:** none in the repository. `SESSION_KEY` exists only on Render. `GOOGLE_ID` is public.
+- **Secrets:** none in the repository. `SESSION_KEY` exists only on Render. `GOOGLE_ID` is public. Keys for Facebook, Microsoft and e-mails exist only on Cloudflare (`tools/login-setup.mjs`).
 - **Do not make the public repository `RYSTATS2` private and do not delete it:** hosting reads from it.
 - Leave `docs/archive`, `docs/povodny-projekt.md` and the "LLM prompt history" folders as they are: they are graded team work.
 - Ask the user before publishing, changing DNS or hosting settings, or deleting anything.

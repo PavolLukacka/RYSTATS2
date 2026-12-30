@@ -14,12 +14,20 @@ Open: what is unfinished, known problems, what the next agent should know
 - Free hosting only, and ready for many visitors.
 - No gradients. Prices go from a pleasant green to red in five flat steps. The one exception is the sky strip in the time picker, which follows the real sunrise and sunset.
 - An airline badge at every destination. A page that works well on a phone. Not a copy of Google Maps.
-- Everyone can search. Signing in with Google opens the rest and keeps bots out.
+- Everyone can search. Signing in opens the rest and keeps bots out: mainly an ordinary e-mail and password with account management, and also Google, Facebook and others.
+- No sentence about Google's cookies in the sign-in window.
 - On a first visit ask for the location and start from the nearest airport, otherwise Bratislava.
 - Do not nag about the remaining Wizz Air places: one small notification after a while, automatic after a yes, and automatic without asking for people who have used the site longer.
 - No AI agent in the app.
 
 # Entries
+
+## 2026-12-30, Claude (our own accounts)
+Asked: take the sentence about Google's cookies out of the sign-in window; more ways to sign in, mainly an ordinary e-mail and password with account management.
+Done: `web/` holds accounts in a database on Cloudflare: e-mail with password, Facebook, Microsoft, change of name, e-mail and password, sign out everywhere, delete, trips kept in the account. `Members.cs` takes their signed proof next to Google's. Google works as before, so Premium stays with the same people.
+**The page is now published with `sh tools/publish-web.sh`. Uploading page.zip would switch the accounts off.**
+Checked: `tools/security/accounts.mjs` with and without e-mails, 0 failed, with stand-ins for Facebook, Microsoft and Resend; the whole window in Edge at 1280 and 390 px, en, sk, de.
+Open: `ACCOUNTS_OPEN` is "false" until the price server on Render has this version. The Android app stays without them until the Data safety form in Play Console is changed. Facebook, Microsoft and e-mails wait for their keys. Not tried with the real ones.
 
 ## 2026-12-30, Claude (still map, new My plans, one time per direction)
 Asked: changing When or Times must not move the window or reload the map; a much better My plans, on phones too; take-off and landing should not be two settings for the same thing.

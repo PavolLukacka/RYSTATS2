@@ -618,9 +618,6 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .signHead img { display: block; margin: 4px auto 14px; }
 .signHead h2 { font-size: 24px; letter-spacing: -.02em; }
 .account .signHead p { margin: 6px 0 0; }
-.gains { margin: 18px 0 20px; padding: 14px 16px; border-radius: 14px; background: var(--wash); list-style: none; }
-.gains li { position: relative; padding: 5px 0 5px 28px; font-weight: 500; }
-.gains li::before { content: ""; position: absolute; left: 5px; top: 8px; width: 6px; height: 11px; border-right: 2.4px solid var(--low); border-bottom: 2.4px solid var(--low); transform: rotate(45deg); }
 #account #googleButton { display: grid; justify-items: center; margin-bottom: 10px; }
 #account .langRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 #account .langRow + p { margin-top: 14px; }
@@ -863,3 +860,12 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .installTip span { flex: 1 1 100%; font-weight: 600; }
 .installTip .button { width: auto; padding: 0 14px; }
 .installTip .link { white-space: nowrap; }
+
+/* Our own accounts */
+.own { display: grid; gap: 12px; margin-top: 18px; } .own p { margin: 0; } .field { position: relative; } .field label > span { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; font-weight: 600; } .field small { color: var(--soft); font-size: 13px; font-weight: 400; }
+.field input { display: block; width: 100%; height: 48px; margin-top: 5px; padding: 0 14px; border: 1px solid #747775; border-radius: 12px; background: #fff; color: var(--ink); font: inherit; font-size: 16px; } .field input[name=password], .field input[autocomplete$=password] { padding-right: 84px; }
+.account .eye { position: absolute; right: 4px; bottom: 4px; height: 40px; padding: 0 12px; border: 0; background: none; color: var(--accent-ink); font-size: 14px; font-weight: 600; }
+.own .button { width: 100%; } .own .button:disabled, .account .button:disabled { opacity: .6; } .button.danger, .button.danger:hover { background: var(--bad); } .account .wrong { color: var(--bad); font-weight: 600; }
+.others { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 18px; margin-top: 6px; } .account .others .link { margin: 0; min-height: 44px; } #manage { margin-top: 4px; } #manage .others { justify-content: flex-start; }
+.account .or { display: flex; align-items: center; gap: 12px; margin: 8px 0 14px; font-size: 14px; } .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); } #account [hidden] { display: none; }
+#otherWays { display: grid; gap: 10px; } #otherWays:empty { display: none; } #ownSign:empty { display: none; } .account .rescue { margin: 14px 0; padding: 18px 8px; border-radius: 14px; background: var(--wash); color: var(--ink); font-size: clamp(16px, 4.6vw, 20px); font-weight: 700; text-align: center; user-select: all; } .rescue ~ .button { width: 100%; } .rescue ~ .button + .button { margin-top: 10px; }

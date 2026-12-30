@@ -2,7 +2,7 @@
 
 | Časť | Kde beží | Ako sa aktualizuje |
 |---|---|---|
-| Stránka socialstrats.com | Cloudflare, Workers & Pages, projekt `socialstrats` | `sh tools/publish-page.sh`, potom nahrať `page.zip` cez New deployment |
+| Stránka socialstrats.com a účty | Cloudflare, Workers & Pages, projekt `socialstrats` | `sh tools/publish-web.sh` |
 | Záloha na GitHube | GitHub Pages, vetva `gh-pages` v **verejnom** repozitári `RYSTATS2` | `sh tools/publish-page.sh` |
 | Server s cenami | Render, služba `socialstrats-api` | Render, Manual Deploy, Deploy latest commit |
 | Záložná stránka socialstrats.onrender.com | Render, služba `socialstrats` | rovnako |
@@ -14,7 +14,7 @@ Všetko je na bezplatných plánoch.
 ## Zverejnenie zmeny
 
 1. Zmenu uložte do gitu a pošlite do oboch repozitárov: `git push origin rework` a `git push private rework:main`.
-2. Stránka: `sh tools/publish-page.sh`. Zverejní zálohu na GitHube a pripraví `page.zip`. Ten nahrajte v Cloudflare: Workers & Pages, `socialstrats`, New deployment. Bez nahratia ostane na socialstrats.com stará verzia. Zverejní sa len to, čo je uložené v gite.
+2. Stránka: `sh tools/publish-web.sh` nahrá stránku aj účty (`web/`) na socialstrats.com. `page.zip` cez New deployment už **nenahrávajte**, vypli by ste tým účty. `sh tools/publish-page.sh` aktualizuje zálohu na GitHube. Zverejní sa len to, čo je uložené v gite.
 3. Ak sa menil server (`*.cs`), spustite nasadenie v Renderi.
 
 Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `origin` je verejný `RYSTATS2`, `private` je tento.
@@ -38,6 +38,17 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 1. V Google Cloud vytvorte OAuth Client ID typu Web application s adresami `https://socialstrats.com`, `https://www.socialstrats.com` a `https://socialstrats.onrender.com`. Pre ukladanie ciest zapnite aj Google Drive API.
 2. Na Renderi nastavte `GOOGLE_ID` a `SESSION_KEY` a nasaďte server.
 3. Až potom vyplňte `GOOGLE_ID` vo `wwwroot/app.js` a zverejnite stránku.
+
+## Vlastné účty (e-mail, Facebook, Microsoft)
+
+Kód je vo `web/`, beží na Cloudflare pri stránke a databáza je v Durable Object `Accounts`. Cenový server účty nevidí: dostane potvrdenie podpísané kľúčom, ktorý vznikol v databáze a nikdy ju neopustí, a overí ho verejným kľúčom z `https://socialstrats.com/api/account/keys`. Žiadne spoločné tajomstvo netreba.
+
+1. Najprv nasaďte cenový server (`Members.cs`), inak by sa ľudia nedostali k zamknutým cenám.
+2. Vo `web/wrangler.json` dajte `ACCOUNTS_OPEN` na `"true"` a spustite `sh tools/publish-web.sh`.
+3. Aplikácia pre Android ich ukáže až po `ACCOUNTS_IN_STORE` na `"true"`. Predtým v Play Console upravte formulár Bezpečnosť údajov (e-mail, meno, cesty) a zadajte adresu na zmazanie účtu `https://socialstrats.com/privacy#delete`.
+4. Facebook, Microsoft a odkazy na nové heslo: `node tools/login-setup.mjs facebook` (alebo `microsoft`, `mail`). Tlačidlá sa objavia samy. Bez `mail` dostane človek pri registrácii záchranný kód.
+
+E-mail z Facebooku a Microsoftu sa len zobrazuje. Účty sa podľa neho nespájajú, lebo ho nikto neoveril. Kto má Premium cez Google, musí sa ďalej prihlasovať cez Google.
 
 ## Zapnutie Premium
 
