@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (Google Play)
+Asked: create the app in Play Console and publish it for testers and review.
+Done: `android/` is a thin shell (Trusted Web Activity) around socialstrats.com, package `com.socialstrats.app`. `.well-known/assetlinks.json` ties the two together. Opened from it (`?app=android`, `inStore`), the page does not sell Premium, because Google allows that only through its own payments. The privacy page covers the app and deleting data.
+The upload key is only on the owner's computer, in `%USERPROFILE%/.socialstrats`. It must be backed up. Never put it in the repository.
+Build: `cd android; ./gradlew bundleRelease` with Java 17. Raise `versionCode` for each upload. Changes to the website need no upload.
+
 ## 2026-12-30, Claude (installable app)
 Asked: make the website installable, so that updating the web updates the app too.
 Done: `manifest.webmanifest`, `sw.js` (page from the network first, last copy only without a connection, never `/api`), "Install the app" at the bottom of the list, and a notice once on phones for people who came back. An app that was in the background for 15 minutes looks for a new version and reloads if nobody is in the middle of something. Offline has its own message. Large icons show the current logo.

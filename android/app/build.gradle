@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+
+// The upload key and its password are only on the owner's computer, never in the repository: %USERPROFILE%/.socialstrats/upload.properties
+def keyFile = new File(System.getProperty('user.home'), '.socialstrats/upload.properties')
+def key = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace 'com.socialstrats.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.socialstrats.app'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+    signingConfigs {
+        upload {
+            if (keyFile.exists()) {
+                storeFile new File(keyFile.parentFile, key.getProperty('file'))
+                storePassword key.getProperty('password'); keyAlias key.getProperty('alias'); keyPassword key.getProperty('password')
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.upload; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' }

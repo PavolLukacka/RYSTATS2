@@ -230,7 +230,7 @@ function accountButton() {
 }
 const initial = () => el('b', { className: hasPaid() ? 'paid' : '' }, user.name.trim()[0].toUpperCase());
 /** Someone who really pays, not a copy on one's own computer, where everything is open. */
-const hasPaid = () => premium.offered && premium.active;
+const hasPaid = () => premium.active && (premium.offered || inStore);
 const longDay = ms => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'long', year: 'numeric' }).format(ms);
 /** Who is signed in, what they have and until when. */
 function profile() {

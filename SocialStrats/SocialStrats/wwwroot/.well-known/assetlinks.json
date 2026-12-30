@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.socialstrats.app",
+    "sha256_cert_fingerprints": ["73:6E:C5:A9:D5:34:75:B1:7C:58:43:00:3C:4A:07:D6:41:2A:30:5F:EB:FD:7F:32:26:9B:BB:58:4E:81:80:C5"]
+  }
+}]

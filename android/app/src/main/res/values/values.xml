@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">SocialStrats</string>
+    <string name="website" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://socialstrats.com\"}}]</string>
+    <color name="dusk">#25224F</color>
+    <style name="Launch" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dusk</item>
+        <item name="android:statusBarColor">@color/dusk</item>
+        <item name="android:navigationBarColor">@color/dusk</item>
+    </style>
+</resources>
