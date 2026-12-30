@@ -21,6 +21,14 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (still map, new My plans, one time per direction)
+Asked: changing When or Times must not move the window or reload the map; a much better My plans, on phones too; take-off and landing should not be two settings for the same thing.
+Done, map: with the same airports the view stays. Earlier prices wait pale (`stale`, cannot be opened, never stored) until new ones come. `drawMap` keeps marks in `drawn` and changes only what differs. If none of the places is in sight, the map still returns to them. The bar's segments have fixed shares, so open choices stay put.
+Done, My plans: next trip large with a countdown, others by month, past ones folded. Price change next to the price. Removing can be undone. Compare is a mode of its own instead of a tick on every card.
+Done, times: one strip per direction, for take-off or landing. `carried` works out the other end from the shortest and longest flight on the map. Older links with both keep take-off. No change on the price server.
+Checked: Edge without a window, 1440, 390 and 320 px, en, sk, de, real Ryanair fares as stand-ins; all browser checks and unit tests passed.
+Open: not tried on a real phone or with a real Google account.
+
 ## 2026-12-30, Claude (several months, language menu back)
 Asked: the flags in the language menu were gone from the live page; several months should switch on and off under When.
 Found: `main` was published without `nav-login-update`, which had the menu. Both are joined here now.
