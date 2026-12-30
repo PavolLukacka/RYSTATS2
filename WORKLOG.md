@@ -35,7 +35,7 @@ Checked: headless Chrome as Android, iPhone, computer and as the Play app; 390 p
 
 Joined with `origin/rework` (accounts, weekends, new My plans) and checked again: unit tests, Android, iPhone, computer, Play app. For a minute the backup branch `gh-pages` held a page made from an older copy; it was put back to `3f21c1c`.
 
-Open: **the website part is not on socialstrats.com yet.** It needs `sh tools/publish-web.sh` with wrangler signed in to Cloudflare. The new pictures replace the ones from `tools/market-art.cjs`. The uncommitted `terms.html` and its line in `sitemap.xml` belong to another agent and were left alone.
+Open: **the website part is not on socialstrats.com yet.** It needs `sh tools/publish-web.sh` with wrangler signed in to Cloudflare. The new pictures and banners (sk, en-GB, en-US, de) were sent to Google for review on 2026-12-30 with the user's yes, labelled as made with AI; they replace the ones from `tools/market-art.cjs`. Release notes are now in all four languages. The uncommitted `terms.html` and its line in `sitemap.xml` belong to another agent and were left alone.
 
 ## 2026-12-30, Claude (our own accounts)
 Asked: take the sentence about Google's cookies out of the sign-in window; more ways to sign in, mainly an ordinary e-mail and password with account management.
