@@ -2,8 +2,6 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-/favicon.ico
-  Content-Type: image/x-icon
 /airports/*
   Cache-Control: public, max-age=86400
 /places.json

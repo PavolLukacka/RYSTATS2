@@ -4,6 +4,10 @@
   "short_name": "SocialStrats",
   "description": "Ryanair and Wizz Air prices on one map.",
   "start_url": "/",
+  "shortcuts": [
+    { "name": "Weekend · Fri–Sun", "short_name": "Weekend", "url": "/?weekend=1",
+      "icons": [{ "src": "/android-chrome-192x192.png?2", "sizes": "192x192", "type": "image/png" }] }
+  ],
   "scope": "/",
   "display": "standalone",
   "background_color": "#25224f",
