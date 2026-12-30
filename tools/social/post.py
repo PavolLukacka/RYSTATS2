@@ -2,11 +2,11 @@
 
 python tools/social/post.py                    today's kind, saved to tools/social/out, sent nowhere
 python tools/social/post.py --kind top         top, warm, compare or weekend
-python tools/social/post.py --send             also sends it to every channel connected in Buffer (needs BUFFER_API_KEY)
+python tools/social/post.py --send             also sends it to the two configured SocialStrats channels only
 
-.github/workflows/social.yml runs it with --send. If prices are missing it stops with an error and nothing is posted.
+.github/workflows/social.yml only creates drafts. If prices are missing it stops with an error and nothing is posted.
 Outlines: Natural Earth (public domain). Font: Figtree (OFL). Photos: Wikimedia, only licences that allow cropping without sharing alike."""
-import base64, concurrent.futures as cf, datetime as dt, io, json, math, os, random, re, sys, urllib.error, urllib.request
+import base64, concurrent.futures as cf, datetime as dt, io, json, math, os, random, re, sys, urllib.error, urllib.request, urllib.parse
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -128,7 +128,20 @@ def photo_card(place, trip, city, land, lines, sub):
 
 # ---------- The four posts: picture, text, text for screen readers ----------
 def lines_of(trips, city): return '\n'.join(f"✈️ {city[t['to']]}: {euro(t['price'])} ({dates(t)}, {pages.AIRLINE[t['out']['airline']]})" for t in trips)
-def go(home, extra=''): return f'{pages.SITE}{pages.SLUG[home]["sk"]}/' if not extra else f'{pages.SITE}mapa-letov/?from={extra}&lang=sk'
+def go(kind, start, end, **filters):
+    q = {'from': 'BTS', 'lang': 'sk', 'currency': 'EUR', 'trip': 'return', 'when': f'{start}_{end}',
+         'nights': '2-7', 'utm_medium': 'organic_social', 'utm_campaign': kind, 'utm_content': TODAY, **filters}
+    return pages.SITE + 'mapa-letov/?' + urllib.parse.urlencode(q, safe=',')
+def featured(f):
+    a, b = [f[k]['departs'][:16] for k in ('out', 'back')]
+    n = f['nights']
+    air = f['out']['airline']
+    return go('warm', a[:10], b[:10], to=f['to'], nights=f'{n}-{n}', airlines=air,
+              tFrom='BTS', tHome='BTS', tOut=a, tBack=b, tAir=air)
+def weekend(f):
+    return (f.get('back') and f.get('home', 'BTS') == 'BTS' and 2 <= f['nights'] <= 4
+            and dt.date.fromisoformat(f['out']['departs'][:10]).weekday() in (3, 4, 5)
+            and dt.date.fromisoformat(f['back']['departs'][:10]).weekday() in (6, 0))
 def cheapest(best, n, rng, pool=None):
     """The cheapest places, at most two in one country. Equal prices take turns from week to week."""
     order = sorted(best.values(), key=lambda f: (round(f['price']), rng.random())); out = []
@@ -142,7 +155,7 @@ def make(kind):
         trips = cheapest(fares('BTS', start, TODAY + dt.timedelta(75)), 5, rng); limit = math.ceil(trips[-1]['price'] / 5) * 5
         img = list_card(['Kam z Bratislavy', f'do {limit} €?'], 'Tam aj späť, priamy let, 2 až 7 nocí', ports['BTS'], trips, city)
         text = f'Kam sa dá letieť z Bratislavy do {limit} € tam aj späť? Dnes sme našli:\n\n{lines_of(trips, city)}\n\nKam by ste išli vy?'
-        return img, text, go('BTS'), ['letenky', 'bratislava', 'cestovanie', 'lacneletenky'], f'Mapa Európy s cenami letov z Bratislavy do {limit} eur'
+        return img, text, go('top', start, TODAY + dt.timedelta(75), max=limit), ['letenky', 'bratislava', 'cestovanie', 'lacneletenky'], f'Mapa Európy s cenami letov z Bratislavy do {limit} eur'
     if kind == 'weekend':
         found = fares('BTS', start, TODAY + dt.timedelta(60), 2, 3)
         ok = {c: f for c, f in found.items() if dt.date.fromisoformat(f['out']['departs'][:10]).weekday() in (3, 4, 5) and dt.date.fromisoformat(f['back']['departs'][:10]).weekday() in (6, 0)}
@@ -151,12 +164,12 @@ def make(kind):
         for i in range(6):
             a = fri + dt.timedelta(7 * i)
             for f in pages.get(f'fares?from=BTS&start={a - dt.timedelta(1)}&end={a + dt.timedelta(3)}&nightsMin=2&nightsMax=4&trip=return&currency=EUR&lang=en&airlines=FR'):
-                if f['back'] and f.get('home', 'BTS') == 'BTS' and (f['to'] not in ok or f['price'] < ok[f['to']]['price']): ok[f['to']] = f
+                if weekend(f) and (f['to'] not in ok or f['price'] < ok[f['to']]['price']): ok[f['to']] = f
         trips = cheapest(ok, 5, rng)
         if len(trips) < 5: sys.exit('Too few weekend trips. Nothing made.')
         img = list_card(['Víkend za', f'menej než {math.floor(trips[-1]["price"]) + 1} €'], 'Z Bratislavy tam aj späť, najbližšie dva mesiace', ports['BTS'], trips, city)
-        text = f'Päť víkendov z Bratislavy, ktoré stoja menej než {math.floor(trips[-1]["price"]) + 1} € tam aj späť:\n\n{lines_of(trips, city)}\n\nS kým by ste leteli?'
-        return img, text, go('BTS'), ['vikend', 'letenky', 'bratislava', 'cestovanie'], 'Mapa Európy s cenami víkendových letov z Bratislavy'
+        text = f'Päť víkendových výletov z Bratislavy, ktoré stoja menej než {math.floor(trips[-1]["price"]) + 1} € tam aj späť:\n\n{lines_of(trips, city)}\n\nS kým by ste leteli?'
+        return img, text, go('weekend', start, TODAY + dt.timedelta(60), nights='2-4', outDays='456', backDays='71', max=math.ceil(trips[-1]['price'])), ['vikend', 'letenky', 'bratislava', 'cestovanie'], 'Mapa Európy s cenami víkendových letov z Bratislavy'
     if kind == 'compare':
         with cf.ThreadPoolExecutor(2) as ex: a, b = ex.map(lambda h: fares(h, start, TODAY + dt.timedelta(75)), ['BTS', 'VIE'])
         both = sorted((c for c in a if c in b), key=lambda c: -abs(a[c]['price'] - b[c]['price']))[:5]
@@ -174,8 +187,8 @@ def make(kind):
             y += step
         d.line((60, y, W - 60, y), fill=LAND, width=2)
         fit(d, f'Zo spoločných miest je lacnejšia Bratislava {less[0]}×, Viedeň {less[1]}×.', 60, y + 32, 36, 600, WHITE, W - 120); logo(img, d)
-        text = 'Oplatí sa ísť na letisko do Viedne? Niekedy veľmi, niekedy vôbec. Najväčšie rozdiely dnes:\n\n' + '\n'.join(f"✈️ {city[c]}: Bratislava {euro(a[c]['price'])}, Viedeň {euro(b[c]['price'])}" for c in both) + '\n\nNa mape zadáte obe letiská naraz. Odkiaľ lietate najradšej?'
-        return img, text, go('BTS', 'BTS,VIE'), ['letenky', 'bratislava', 'vieden', 'cestovanie'], 'Porovnanie cien letov z Bratislavy a z Viedne'
+        text = 'Oplatí sa ísť na letisko do Viedne? Niekedy veľmi, niekedy vôbec. Najväčšie rozdiely dnes:\n\n' + '\n'.join(f"✈️ {city[c]}: Bratislava {euro(a[c]['price'])}, Viedeň {euro(b[c]['price'])}" for c in both) + '\n\nTermíny sa môžu líšiť. Pripočítajte si aj cestu na letisko. Na mape zadáte obe letiská naraz. Odkiaľ lietate najradšej?'
+        return img, text, go('compare', start, TODAY + dt.timedelta(75), **{'from': 'BTS,VIE', 'home': 'same'}), ['letenky', 'bratislava', 'vieden', 'cestovanie'], 'Porovnanie cien letov z Bratislavy a z Viedne'
     weather = json.load(io.open(os.path.join(pages.ROOT, 'places.json'), encoding='utf-8'))
     month = (TODAY + dt.timedelta(21)); first = month.replace(day=1); last = (first + dt.timedelta(32)).replace(day=1) - dt.timedelta(1); m = month.month - 1
     best = fares('BTS', max(start, first), last, 4, 8) if last - max(start, first) > dt.timedelta(9) else fares('BTS', start, start + dt.timedelta(30), 4, 8)
@@ -185,13 +198,11 @@ def make(kind):
     c = warm[TODAY.isocalendar()[1] % len(warm)]; f = best[c]; t = weather[c]['high'][m]; land = pages.LAND.get(f['country'], '').split('|')[0]
     img = photo_card(weather[c], f, city, land, [city[c]], f'{land}. V {IN_MONTH[m]} tam cez deň býva okolo {t} °C.')
     text = f"{city[c]} za {euro(f['price'])} tam aj späť{' ☀️' if t >= 18 else ''}\n\n{dates(f)}, {nights(f['nights'])}, z Bratislavy, {pages.AIRLINE[f['out']['airline']]}. V {IN_MONTH[m]} tam cez deň býva okolo {t} °C.\n\nBoli ste tam? Napíšte nám tip."
-    return img, text + f"\n\nFoto: {weather[c]['by']}, orezané. {weather[c]['source']}", go('BTS'), ['letenky', 'bratislava', 'cestovanie', 'dovolenka'], f'Fotka: {city[c]}, {land}'
+    return img, text + f"\n\nFoto: {weather[c]['by']}, orezané. {weather[c]['source']}", featured(f), ['letenky', 'bratislava', 'cestovanie', 'dovolenka'], f'Fotka: {city[c]}, {land}'
 def caption(service, text, link, tags):
-    where = 'Celá mapa s cenami je na odkaze v profile.' if service in ('instagram', 'tiktok') else f'Mapa s cenami: {link}'
-    full = f'{text}\n\n{where}\n{ADVERT}\n\n' + ' '.join('#' + t for t in tags)
-    room = {'threads': 500, 'bluesky': 300, 'twitter': 280, 'mastodon': 500, 'pinterest': 500}.get(service, 2000)
-    if len(full.encode('utf-16-le')) // 2 <= room: return full
-    head = text.split('\n\n')[0]; return f'{head}\n\n{where}'
+    where = ('Otvorte socialstrats.com a vyberte si odletové letisko.' if service == 'instagram'
+             else f'Pozrite si lety na mape → {link}&utm_source=facebook')
+    return f'{text}\n\n{where}\nCeny z {TODAY:%d.%m.%Y} za osobu bez doplnkov. {ADVERT}\n\n' + ' '.join('#' + t for t in tags)
 
 # ---------- Buffer ----------
 def ask(query, variables=None):
@@ -209,7 +220,12 @@ def upload(org, jpg, name):
 def send(jpg, name, text, link, tags, alt):
     org = ask('query { account { organizations { id } } }')['account']['organizations'][0]['id']
     channels = ask('query($o: OrganizationId!) { channels(input: {organizationId: $o}) { id service type displayName } }', {'o': org})['channels']
-    if not channels: sys.exit('No channel is connected in Buffer.')
+    targets = {s: os.environ.get('SOCIALSTRATS_' + s.upper() + '_ID') for s in ('facebook', 'instagram')}
+    channels = [c for c in channels if c['service'] in targets and c['id'] and c['id'] == targets[c['service']]
+                and c['displayName'].strip().lower().lstrip('@') == 'socialstrats'
+                and (c['service'] != 'facebook' or c['type'] == 'page')]
+    if len(channels) != 2 or {c['service'] for c in channels} != set(targets):
+        sys.exit('Expected both configured SocialStrats channels. Nothing uploaded.')
     asset, failed = upload(org, jpg, name), 0; due = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
     for c in channels:
         s = c['service']; meta = {'facebook': {'facebook': {'type': 'post'}}, 'instagram': {'instagram': {'type': 'post', 'shouldShareToFeed': True}}}.get(s)
@@ -227,5 +243,12 @@ if __name__ == '__main__':
     img, text, link, tags, alt = make(kind); out = os.path.join(HERE, 'out'); os.makedirs(out, exist_ok=True); name = f'{TODAY}-{kind}'
     img.save(os.path.join(out, name + '.jpg'), quality=92)
     io.open(os.path.join(out, name + '.txt'), 'w', encoding='utf-8').write(caption('facebook', text, link, tags) + '\n\n===== Instagram =====\n\n' + caption('instagram', text, link, tags) + '\n')
+    for service in ('facebook', 'instagram'):
+        with io.open(os.path.join(out, name + '-' + service + '.txt'), 'w', encoding='utf-8') as file:
+            file.write(caption(service, text, link, tags))
+    with io.open(os.path.join(out, name + '-story.txt'), 'w', encoding='utf-8') as file:
+        file.write(link + '&utm_source=instagram')
+    with io.open(os.path.join(out, name + '-alt.txt'), 'w', encoding='utf-8') as file:
+        file.write(alt + '. ' + text.split('\n\nFoto:')[0].replace('✈️ ', ''))
     print('Made', name)
     if '--send' in sys.argv: send(open(os.path.join(out, name + '.jpg'), 'rb').read(), name + '.jpg', text, link, tags, alt)

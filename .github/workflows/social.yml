@@ -1,12 +1,9 @@
-# Makes a post from today's prices and sends it through Buffer: Monday, Wednesday, Friday and Sunday, about 16:30 in winter and 17:30 in summer.
-# Runs only in the private repository. Posting starts once the secret BUFFER_API_KEY is there. To stop: Actions, Social posts, Disable workflow.
 name: Social posts
 on:
   schedule: [{ cron: '30 15 * * 0,1,3,5' }]
   workflow_dispatch:
     inputs:
       kind: { description: 'Which post', type: choice, options: [top, warm, compare, weekend], default: top }
-      send: { description: 'Really post it', type: boolean, default: false }
 permissions: { contents: read }
 jobs:
   post:
@@ -14,18 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
       KIND: ${{ inputs.kind }}
-      SEND: ${{ github.event_name == 'schedule' || inputs.send }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
       - run: pip install pillow==12.2.0
-      - name: Make the post, and send it if wanted
+      - name: Prepare a private draft
         run: |
           curl -s -m 120 --retry 3 https://socialstrats-api.onrender.com/api/awake
-          if [ "$SEND" = true ] && [ -z "$BUFFER_API_KEY" ]; then echo "::notice::BUFFER_API_KEY is not set yet, so nothing was posted."; SEND=false; fi
-          python tools/social/post.py ${KIND:+--kind "$KIND"} $([ "$SEND" = true ] && echo --send)
+          python tools/social/post.py ${KIND:+--kind "$KIND"}
       - uses: actions/upload-artifact@v4
-        with: { name: post, path: tools/social/out, retention-days: 30 }
+        with: { name: post, path: tools/social/out, retention-days: 7 }
