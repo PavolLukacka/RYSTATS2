@@ -219,15 +219,21 @@ async function forget() {
 
 /* ---------- Buttons ---------- */
 function accountButton() {
-  const b = $('accountButton');
+  for (const b of [$('accountButton'), $('miniAccount')]) accountFace(b);
+}
+function accountFace(b) {
   b.hidden = !GOOGLE_ID || !SERVER;
+  b.classList.toggle('guest', !user);
   b.setAttribute('aria-label', user ? `${t('account')}: ${user.name}` : t('signIn'));
   b.title = user ? user.name : t('signIn');
   const paid = !!user && hasPaid();
   b.classList.toggle('paid', paid);
   if (paid) { b.title += ', Premium'; b.setAttribute('aria-label', `${t('account')}: ${user.name}, Premium`); }
-  if (user) b.replaceChildren(initial());
-  else b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4.500 3.700-7 8-7s7.400 2.500 8 7"/></svg>';
+  if (user) b.replaceChildren(initial(), el('span', {}, user.name.trim().split(/\s+/)[0]));
+  else {
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4.500 3.700-7 8-7s7.400 2.500 8 7"/></svg>';
+    b.append(el('span', {}, t('signIn')));
+  }
 }
 const initial = () => el('b', { className: hasPaid() ? 'paid' : '' }, user.name.trim()[0].toUpperCase());
 /** Someone who really pays, not a copy on one's own computer, where everything is open. */
@@ -246,21 +252,38 @@ function profile() {
       session ? row(t('signedUntil'), longDay(session.until)) : null),
   ];
 }
+/** What signing in is good for, before the button that does it. */
+function signInIntro() {
+  return [
+    el('header', { className: 'signHead' }, el('img', { src: 'logo.svg?2', alt: '', width: 52, height: 52 }), el('h2', { id: 'accountTitle' }, t('loginTitle')), el('p', {}, t('loginText'))),
+    el('ul', { className: 'gains' }, ...[1, 2, 3, 4].map(n => el('li', {}, t('gain' + n)))),
+  ];
+}
+/** On a phone the bar has no room for the language, so it is chosen here. */
+function langRow() {
+  const box = el('div', { className: 'langRow' }, ...langChoices('radio'));
+  box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', t('language'));
+  return box;
+}
 function openAccount() {
+  $('account').setAttribute('aria-label', t(user ? 'account' : 'signIn'));
+  const shut = el('button', { type: 'button', className: 'shut', onclick: () => $('account').close() }, '×');
+  shut.setAttribute('aria-label', t('close'));
   $('account').replaceChildren(
-    ...(user ? profile() : [el('h2', {}, t('signIn'))]),
-    el('p', {}, t(user?.drive ? 'accountHint' : user ? 'signInHint' : 'fullHint')),
+    shut,
+    ...(user ? profile() : signInIntro()),
+    ...(user ? [el('p', {}, t(user.drive ? 'accountHint' : 'signInHint'))] : []),
     ...(user ? [
       ...(premium.offered && !premium.gift ? [el('button', { type: 'button', className: 'button', onclick: () => { $('account').close(); openPremium(); } }, t(premium.active ? 'premiumManage' : 'premiumSee'))] : []),
       ...(user.drive ? [] : [el('button', { type: 'button', className: 'google', onclick: useDrive }, googleMark(), el('span', {}, t('useDrive')))]),
       el('button', { type: 'button', className: 'link', onclick: signOut }, t('signOut')),
       ...(user.drive ? [el('button', { type: 'button', className: 'link', onclick: forget }, t('forget'))] : saved.length ? [el('button', { type: 'button', className: 'link', onclick: clearLocalPlans }, t('clearLocalPlans'))] : []),
     ] : [
-      el('p', { className: 'small' }, t('googleCookies')),
       el('div', { id: 'googleButton' }, el('button', { type: 'button', className: 'google', onclick: showGoogleButton }, googleMark(), el('span', {}, t('withGoogle')))),
+      el('p', { className: 'small' }, t('googleCookies')),
       ...(inStore ? [reviewEntry()] : []),
     ]),
-    el('button', { type: 'button', className: 'link', onclick: () => $('account').close() }, t('close')),
+    ...(phone.matches ? [langRow()] : []),
     el('p', { className: 'small legal' }, ...(TERMS ? ['terms', 'privacy'] : ['privacy']).map(k => el('a', { href: `${k}.html#${lang}`, target: '_blank', rel: 'noopener' }, t(k)))));
   if (!$('account').open) $('account').showModal();
   if (!user && consent.get() === 'all') showGoogleButton();
@@ -290,12 +313,12 @@ if (/^cs_\w+$/.test(params.get('premium') ?? '')) {
   if (session) afterPaying(params.get('premium'));
 }
 for (const id of ['premium', 'meet', 'plansFull', 'importPlans']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
-$('accountButton').addEventListener('click', openAccount);
+for (const id of ['accountButton', 'miniAccount']) $(id).addEventListener('click', () => askLogin());
 $('account').addEventListener('click', e => { if (e.target === $('account')) $('account').close(); });
 $('cookieYes').addEventListener('click', () => answerConsent(true));
 $('cookieNo').addEventListener('click', () => answerConsent(false));
 $('cookieChange').addEventListener('click', () => askConsent());
-$('lang').addEventListener('change', () => { accountButton(); cookieTexts(); });
+document.addEventListener('lang-changed', () => { accountButton(); cookieTexts(); if ($('account').open) openAccount(); });
 // Saving, removing and opening the saved trips are clicks, so Google may renew the pass then.
 document.addEventListener('trips-changed', e => {
   if (e.detail) gone[e.detail] = Date.now();

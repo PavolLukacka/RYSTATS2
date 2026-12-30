@@ -41,6 +41,7 @@
   <a href="./" aria-label="SocialStrats"><img src="logo.svg?2" alt="" width="36" height="36"></a>
   <button type="button" id="miniOpen"><b id="miniFrom"></b><span id="miniWhen"></span></button>
   <button type="button" id="miniSaved" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.500h12v17l-6-4.500-6 4.500z"/></svg><span id="miniCount"></span></button>
+  <button type="button" id="miniAccount" hidden></button>
 </header>
 <main class="mapWrap"><div id="map"></div><div id="mapKey" hidden></div></main>
 <div class="shell">
@@ -59,7 +60,7 @@
     <div class="tools">
       <button type="button" id="savedButton" aria-pressed="false"></button>
       <select id="currency" data-label="currency"></select>
-      <select id="lang" data-label="language"><option value="en">EN</option><option value="sk">SK</option><option value="de">DE</option></select>
+      <div class="langPick" id="langPick"><button type="button" id="langButton" aria-haspopup="menu" aria-expanded="false" aria-controls="langMenu"></button><div class="langMenu" id="langMenu" role="menu" data-label="language" hidden></div></div>
       <button type="button" id="accountButton" hidden></button>
     </div>
     <div class="sheetEnd"><button type="button" class="button" id="searchDone"></button></div>
@@ -110,6 +111,7 @@
   <div><button type="button" id="cookieNo"></button><button type="button" id="cookieYes"></button></div>
 </section>
 <section class="offer" id="offer" role="status" hidden></section>
+<section class="offer update" id="update" role="status" hidden></section>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="i18n.js"></script>

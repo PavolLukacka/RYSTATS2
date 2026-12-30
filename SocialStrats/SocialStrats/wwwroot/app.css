@@ -65,6 +65,7 @@ a { color: var(--accent-ink); }
 #mapKey .shades, #mapKey .who { display: flex; align-items: center; gap: 7px; }
 .steps { display: flex; gap: 2px; }
 .steps i { width: 18px; height: 12px; border-radius: 3px; background: var(--c); }
+#map path.way { shape-rendering: geometricPrecision; }
 .plane svg { position: absolute; left: -17px; top: -17px; width: 34px; fill: var(--dusk); stroke: #fff; stroke-width: 1.6; paint-order: stroke; filter: drop-shadow(0 7px 5px #1d1b3a59); }
 .mark.landed u::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 3px solid var(--accent); animation: land .9s ease-out both; }
 @keyframes land { to { transform: scale(3.6); opacity: 0; } }
@@ -102,6 +103,21 @@ a { color: var(--accent-ink); }
 .tools > * { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 11px; border: 1px solid transparent; border-radius: 11px; background: none; font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background-color .14s ease, border-color .14s ease; }
 .tools #savedButton { border-color: #ffffff26; padding: 0 13px; }
 .tools select { padding: 0 6px; }
+.flag { flex: none; display: block; width: 24px; height: 16px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px #1d1b3a26; }
+.flag svg { display: block; width: 100%; height: 100%; fill: none; stroke: none; }
+.flag path:not([fill], [stroke]) { fill: #000; }
+.tools .langPick { position: relative; padding: 0; border: 0; background: none; }
+#langButton { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 10px; border: 0; border-radius: 11px; background: none; }
+#langButton::after { content: ""; width: 6px; height: 6px; margin: -3px 2px 0 0; border-right: 1.8px solid; border-bottom: 1.8px solid; transform: rotate(45deg); opacity: .75; transition: transform .15s ease; }
+#langButton[aria-expanded=true] { background: var(--dusk-2); }
+#langButton[aria-expanded=true]::after { margin-top: 4px; transform: rotate(-135deg); }
+.langMenu { position: absolute; z-index: 6; top: calc(100% + 12px); right: 0; width: 208px; padding: 8px; border-radius: 16px; background: #fff; color: var(--ink); box-shadow: 0 2px 4px #1d1b3a1f, 0 20px 60px #1d1b3a4d; animation: drop .14s ease-out; }
+.langMenu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; font-size: 15px; font-weight: 500; text-align: left; }
+.langMenu button:hover, .langMenu button:focus-visible { background: var(--wash); }
+.langMenu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.langMenu [aria-checked=true] { font-weight: 700; }
+.langMenu [aria-checked=true]::after { content: ""; width: 6px; height: 11px; margin: -3px 4px 0 auto; border-right: 2.2px solid var(--accent); border-bottom: 2.2px solid var(--accent); transform: rotate(45deg); }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
 .tools option { color: var(--ink); background: #fff; }
 .tools > *:hover { background: var(--dusk-2); border-color: #ffffff1f; }
 .tools [aria-pressed=true], .tools #savedButton[aria-pressed=true] { background: #fff; border-color: #fff; color: var(--ink); }
@@ -383,6 +399,7 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .offer div { display: flex; gap: 8px; margin-top: 12px; }
 .offer button { flex: 1; min-height: 44px; border: 0; border-radius: 12px; background: var(--wash); font-weight: 600; }
 .offer button.yes { background: var(--accent); color: #fff; }
+.offer.update { z-index: 1950; }
 
 /* Weekends */
 .weekend { padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
@@ -481,9 +498,14 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .meeting .price { padding: 2px 9px 3px; border-radius: 9px; background: var(--c, var(--wash)); font-size: 16px; }
 
 /* ---------- Account and cookie choice ---------- */
-#accountButton { display: grid; place-items: center; width: 44px; padding: 0; }
-#accountButton svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#accountButton b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; }
+#accountButton { gap: 8px; padding: 0 10px 0 5px; }
+#accountButton.guest { margin-left: 4px; padding: 0 14px 0 11px; border-color: #fff; background: #fff; color: var(--ink); }
+#accountButton.guest:hover { background: #e9e7f8; }
+#accountButton span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+#miniAccount span { display: none; }
+#accountButton svg { width: 19px; } #miniAccount svg { width: 23px; }
+:is(#accountButton, #miniAccount) svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+:is(#accountButton, #miniAccount) b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; }
 .account { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 26px; border: 0; border-radius: 20px; color: var(--ink); box-shadow: var(--float); }
 .who { display: flex; align-items: center; gap: 14px; }
 .who > b { display: grid; place-items: center; flex: none; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 22px; }
@@ -491,7 +513,7 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 /* Premium: a gold luggage tag with its hole, and a gold ring around the initial. */
 .paidTag { display: inline-flex; align-items: center; gap: 7px; margin-top: 5px; padding: 2px 10px 3px 8px; border-radius: 11px 5px 5px 11px; background: #ffd23c; color: var(--ink); font-size: 13px; font-weight: 700; }
 .paidTag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px var(--ink); }
-#accountButton b.paid, .who > b.paid { box-shadow: 0 0 0 2px var(--dusk), 0 0 0 4px #ffd23c; }
+:is(#accountButton, #miniAccount) b.paid, .who > b.paid { box-shadow: 0 0 0 2px var(--dusk), 0 0 0 4px #ffd23c; }
 .who > b.paid { box-shadow: 0 0 0 3px #fff, 0 0 0 6px #ffd23c; margin-left: 6px; }
 .mine { margin: 18px 0 4px; }
 .mine div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -502,6 +524,22 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .account .button + .google { margin-top: 10px; }
 .oneAirline { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 8px 0 12px; padding: 8px 12px; border-radius: 12px; background: var(--wash); font-size: 14px; }
 .account .legal { display: flex; gap: 16px; margin: 16px 0 0; }
+#account { position: fixed; max-height: calc(100dvh - 24px); overflow: auto; }
+#account .shut { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border: 0; border-radius: 12px; background: none; color: var(--soft); font-size: 28px; line-height: 1; }
+#account .shut:hover { background: var(--wash); }
+#account .who { padding-right: 36px; }
+.signHead { text-align: center; }
+.signHead img { display: block; margin: 4px auto 14px; }
+.signHead h2 { font-size: 24px; letter-spacing: -.02em; }
+.account .signHead p { margin: 6px 0 0; }
+.gains { margin: 18px 0 20px; padding: 14px 16px; border-radius: 14px; background: var(--wash); list-style: none; }
+.gains li { position: relative; padding: 5px 0 5px 28px; font-weight: 500; }
+.gains li::before { content: ""; position: absolute; left: 5px; top: 8px; width: 6px; height: 11px; border-right: 2.4px solid var(--low); border-bottom: 2.4px solid var(--low); transform: rotate(45deg); }
+#account #googleButton { display: grid; justify-items: center; margin-bottom: 10px; }
+#account .langRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+#account .langRow + p { margin-top: 14px; }
+.langRow button { display: grid; justify-items: center; gap: 6px; padding: 10px 4px; border: 0; border-radius: 12px; background: var(--wash); font-size: 13.5px; font-weight: 600; }
+.langRow [aria-checked=true] { box-shadow: inset 0 0 0 2px var(--accent); background: #fff; }
 .account::backdrop { background: #1d1b3a80; }
 .account p { margin: 8px 0 18px; color: var(--soft); }
 .account button { display: block; }
@@ -523,8 +561,9 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 @media (max-width: 1400px) and (min-width: 761px) {
   .brand span { display: none; }
   .brand { padding-right: 10px; }
+  #langButton span:not(.flag) { display: none; }
 }
-@media (max-width: 1180px) and (min-width: 761px) {
+@media (max-width: 1260px) and (min-width: 761px) {
   .bar { flex-wrap: wrap; gap: 4px 2px; padding: 8px 10px; }
   .bar::after { content: ""; order: 5; flex-basis: 100%; height: 1px; margin: 2px 4px; background: #ffffff16; pointer-events: none; }
   .brand { order: 1; padding: 0 10px 0 4px; }
@@ -537,6 +576,12 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   .seg.seg-when::before { display: none; }
   .seg:is(.seg-when, .seg-trip, .seg-times) .open { min-height: 46px; }
   .seg:is(.seg-when, .seg-trip, .seg-times) .open b { max-width: none; }
+}
+@media (max-width: 960px) and (min-width: 761px) {
+  #accountButton span { display: none; }
+  #accountButton, #accountButton.guest { padding: 0 9px; }
+  .seg.from { flex-basis: 200px; }
+  .seg.to { flex-basis: 130px; }
 }
 /* A tablet held upright: the zoom buttons stand above the price key, which would otherwise be under them. */
 @media (max-width: 980px) and (min-width: 761px) {
@@ -626,7 +671,10 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   /* The search, full screen */
   .bar { display: none; }
   .searching .bar { position: fixed; inset: 0; top: var(--vv-top, 0px); bottom: auto; height: var(--vv, 100vh); height: var(--vv, 100dvh); z-index: 1500; display: flex; flex-flow: column; align-items: stretch; gap: 10px; padding: 0 16px; overflow-y: auto; overscroll-behavior: contain; border-radius: 0; background: #fff; color: var(--ink); }
-  .brand, #savedButton { display: none; }
+  .brand, #savedButton, #accountButton { display: none; }
+  #miniAccount { flex: none; display: grid; place-items: center; width: 48px; padding: 0; }
+  .searching #langButton { background: var(--wash); border-radius: 11px; }
+  .langMenu { top: auto; bottom: calc(100% + 8px); right: 0; }
   .sheetTop { position: sticky; top: 0; z-index: 6; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -16px; padding: calc(8px + env(safe-area-inset-top)) 8px 4px 16px; background: #fff; font-size: 22px; letter-spacing: -.02em; }
   .sheetTop b { margin-right: auto; }
   .sheetDoneTop { margin: 0; padding: 8px 12px; min-height: 44px; font-size: 15px; }
@@ -665,7 +713,7 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
   .cookies { inset: auto 0 0; width: auto; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; font-size: 14px; }
   .cookies div { margin-top: 12px; }
   .offer { left: 12px; right: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
-  body:has(#offer:not([hidden])) .viewSwitch, body.trip .offer, body.searching .offer { display: none; }
+  body:has(.offer:not([hidden])) .viewSwitch, body.trip .offer, body.searching .offer { display: none; }
   .toast { width: max-content; max-width: calc(100vw - 32px); bottom: 90px; transform: translate(-50%, 200px); }
 }
 @media (max-width: 365px) { .legs { grid-template-columns: auto 1fr; } .legs span:nth-child(3n) { display: none; } }

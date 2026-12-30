@@ -21,6 +21,17 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (languages with flags, sign-in, app updates, route line)
+Asked: a nicer language dropdown with flags, proper sign-in, the phone app updating with the website, a smooth line to the destination. All on a new branch, `nav-login-update`.
+Done:
+- Language: `#langPick` in the bar replaces the select (`openLangs`, `pickLang` in `app.js`), with drawn flags because Windows has no flag emoji. Others hear about a change through the `lang-changed` event.
+- Sign-in: a labelled button in the bar, an account button in the phone bar (`#miniAccount`), a window that says what signing in is good for, and on a phone the language too. Still Google only: e-mail and password would need a database of people.
+- Updates: `lookForUpdate` looks when someone comes back, when the connection returns and every 30 minutes. Coming back after a minute takes the new version; in the middle of something it only offers it (`#update`). The Android app is the same page, so it needs no upload.
+- Route: `arc` draws one true curve. Leaflet's polylines round every joint to a whole pixel, which looked jagged. The plane is read from the drawn line.
+- The bar takes two rows from 1260 px (was 1180), so the sign-in label fits.
+Checked: Edge without a window, 1440 to 761, 390, 360 and 320 px, en, sk, de, keyboard, new version offered and taken, one and two legs. The price server and Google were stand-ins.
+Open: not checked with a real Google account, on a real phone or in the Android app. When testing, use a clean browser profile: `sw.js` keeps versioned files.
+
 ## 2026-12-30, Claude (icon in Google results)
 Asked: Google shows the site without our icon.
 Found: Google had no icon stored for socialstrats.com. The site is new, and Google says icons take days to weeks. Google does not read SVG icons, `favicon.ico` was only 32 px (it recommends more than 48), and the city and privacy pages offered only the SVG.

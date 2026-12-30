@@ -572,7 +572,7 @@ function labels() {
   document.querySelectorAll('[data-label]').forEach(n => n.setAttribute('aria-label', t(n.dataset.label)));
   fillSelect($('sort'), [['price', t('byPrice')], ['date', t('byDate')], ['time', t('byTime')], ['value', t('byValue')], ['warm', t('byWarm')]], state.sort);
   fillSelect($('currency'), CURRENCIES.map(c => [c, c]), state.currency);
-  $('lang').value = lang;
+  langButton();
   $('q').placeholder = t('anywhere');
   $('max').setAttribute('aria-label', t('maxPrice'));
   $('csv').textContent = t('csv'); $('share').textContent = t('share'); $('key').textContent = t('key'); switchLabel();
@@ -592,6 +592,49 @@ function summaries() {
   $('miniWhen').textContent = `${$('whenText').textContent}, ${state.trip === 'oneway' ? t('oneway').toLowerCase() : $('tripText').textContent.replace(`${t('return')}, `, '')}`;
   $('timeText').textContent = on.length ? `${t(on[0].endsWith('Off') ? 'takeOff' : 'landing')} ${times(state[on[0]])}${on.length > 1 ? ` +${on.length - 1}` : ''}` : t('anyTime');
   document.querySelector('[data-pop="timePop"]')?.setAttribute('data-active', String(on.length > 0));
+}
+
+/* Language. Drawn flags, because Windows has no flag emoji. */
+const LANGUAGES = { en: 'English', sk: 'Slovenčina', de: 'Deutsch' };
+const FLAGS = {
+  en: '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.200" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.300" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.300" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3.200" d="M12 0v16M0 8h24"/>',
+  sk: '<path fill="#fff" d="M0 0h24v5.400H0z"/><path fill="#0b4ea2" d="M0 5.300h24v5.400H0z"/><path fill="#ee1c25" d="M0 10.600h24V16H0z"/><path fill="#ee1c25" stroke="#fff" stroke-width=".9" d="M4 3.500h7.600v5c0 2.400-1.700 3.800-3.800 4.700C5.700 12.300 4 10.900 4 8.500z"/><path fill="#0b4ea2" d="M5.300 10.900c.6-.9 1.500-1 2.500-.4 1-.6 1.900-.5 2.500.4-.7.800-1.500 1.300-2.500 1.800-1-.5-1.800-1-2.500-1.800z"/><path stroke="#fff" stroke-width=".9" d="M7.800 4.500v6M6.300 5.900h3M5.700 7.700h4.200"/>',
+  de: '<path d="M0 0h24v5.400H0z"/><path fill="#d00" d="M0 5.300h24v5.400H0z"/><path fill="#ffce00" d="M0 10.600h24V16H0z"/>',
+};
+function flag(code) {
+  const box = el('span', { className: 'flag', 'aria-hidden': 'true' });
+  box.innerHTML = `<svg viewBox="0 0 24 16" preserveAspectRatio="xMidYMid slice">${FLAGS[code]}</svg>`;
+  return box;
+}
+function langButton() {
+  $('langButton').replaceChildren(flag(lang), el('span', {}, lang.toUpperCase()));
+  $('langButton').setAttribute('aria-label', `${t('language')}: ${LANGUAGES[lang]}`);
+}
+function openLangs(show) {
+  const menu = $('langMenu');
+  if (show) menu.replaceChildren(...langChoices('menuitemradio'));
+  menu.hidden = !show;
+  $('langButton').setAttribute('aria-expanded', String(show));
+  if (show) menu.querySelector('[aria-checked=true]').focus();
+}
+/** One button for each language, for the menu in the bar and for the account window on a phone. */
+function langChoices(role) {
+  return Object.entries(LANGUAGES).map(([code, name]) => {
+    const b = el('button', { type: 'button', lang: code, onclick: () => pickLang(code) }, flag(code), el('span', {}, name));
+    b.setAttribute('role', role); b.setAttribute('aria-checked', String(code === lang));
+    if (role === 'menuitemradio') b.tabIndex = -1;
+    return b;
+  });
+}
+async function pickLang(code) {
+  const inMenu = !$('langMenu').hidden;
+  openLangs(false);
+  if (inMenu) $('langButton').focus();
+  if (code === lang) return;
+  lang = code; delete document.documentElement.dataset.lang; store.set('ss2-lang', lang); mapLanguage();
+  const started = start();
+  document.dispatchEvent(new Event('lang-changed'));
+  await started;
 }
 
 /* Popovers */
@@ -1983,11 +2026,11 @@ function showRoute() {
   const f = open?.trip ?? icons.get(hovered)?.fare, a = f && airports.get(f.from), home = f && mixed(f) && airports.get(f.home);
   if (!open || !a) flight = null;
   if (!a) return;
-  const legs = [curve(a, f), ...(home ? [curve(f, home, true)] : [])].map(({ path, projected }) => {
-    const line = (color, weight, opacity) => L.polyline(path, { color, weight, opacity, interactive: false, noClip: true, smoothFactor: 0 }).addTo(lines);
-    line('#fff', 8, 0.9);
-    if (open) line('#4a3fd1', 3, 0.3);                       // the way ahead, faint until the plane has flown it
-    return { path, projected, line: line('#4a3fd1', 4.5, 1) };
+  const legs = [curve(a, f), ...(home ? [curve(f, home, true)] : [])].map(path => {
+    const line = (color, weight) => arc(path, { color, weight, className: 'way', opacity: 1, interactive: false, noClip: true }).addTo(lines);
+    line('#fff', 7.5);
+    if (open) line('#bdb8ef', 3.5);                          // the way ahead, pale until the plane has flown it
+    return { path, line: line('#4a3fd1', 3.5) };
   });
   if (!open) return;
   const key = [f.from, f.to, f.home].join(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2010,26 +2053,35 @@ function moveTo(mine) {
     const x = mine.time ? Math.max(0, Math.min(1, passed - i * 1.15)) : 1, p = x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
     const node = leg.line.getElement();
     if (node) { node.setAttribute('pathLength', 1); node.style.strokeDasharray = `${p} 2`; node.style.visibility = p ? '' : 'hidden'; }
-    if (mine.plane && (i === 0 || x > 0) && x < 1) {
-      const last = leg.projected.length - 1, at = Math.min(last - 1, Math.floor(p * last)), part = p * last - at;
-      const u = leg.projected[at], v = leg.projected[at + 1];
-      mine.plane.setLatLng(map.unproject(L.point(u.x + (v.x - u.x) * part, u.y + (v.y - u.y) * part), 8));
-      const icon = mine.plane.getElement()?.firstChild;
-      if (icon) { icon.style.rotate = Math.atan2(v.y - u.y, v.x - u.x) + 'rad'; icon.style.scale = 0.75 + 0.45 * Math.sin(Math.PI * p); icon.style.opacity = Math.min(1, x * 12, (1 - x) * 12); }
+    if (node && mine.plane && (i === 0 || x > 0) && x < 1) {
+      // Read from the drawn line itself, so the plane is always exactly at its end.
+      const long = node.getTotalLength(), here = node.getPointAtLength(p * long), u = node.getPointAtLength(p * long - 1), v = node.getPointAtLength(p * long + 1);
+      mine.plane.setLatLng(map.layerPointToLatLng([here.x, here.y]));
+      const icon = mine.plane.getElement()?.firstChild, put = map.latLngToLayerPoint(mine.plane.getLatLng());
+      // Leaflet puts markers on whole pixels, which makes a slow plane tremble. This adds the rest.
+      if (icon) { icon.style.translate = `${here.x - put.x}px ${here.y - put.y}px`; icon.style.rotate = Math.atan2(v.y - u.y, v.x - u.x) + 'rad'; icon.style.scale = 0.75 + 0.45 * Math.sin(Math.PI * p); icon.style.opacity = Math.min(1, x * 12, (1 - x) * 12); }
     }
     if (x === 1 && mine.landed === i) { mine.landed = i + 1; if (!i) icons.get(open?.trip.to)?.getElement()?.classList.add('landed'); }
   });
   if (mine.plane && mine.landed >= mine.legs.length) { mine.plane.remove(); mine.plane = null; }
 }
-/** A gently bowed line between two points, keeping pre-projected zoom-8 points for zero-alloc animation frames. */
+/** One true curve through start, bend and end. Leaflet's own lines are short straight pieces with every joint on a whole pixel, which looks jagged. */
+let Arc = null;
+function arc(path, options) {
+  Arc ??= L.Polyline.extend({
+    _updatePath() {
+      const origin = this._map.getPixelOrigin();
+      const [a, m, b] = this.getLatLngs().map(at => { const q = this._map.project(at).subtract(origin); return `${q.x.toFixed(2)} ${q.y.toFixed(2)}`; });
+      this._path.setAttribute('d', `M${a}Q${m} ${b}`);
+    },
+  });
+  return new Arc(path, options);
+}
+/** A gently bowed line between two points: its start, the point it bends towards, and its end. */
 function curve(a, b, down) {
   const p = map.project([a.lat, a.lng], 8), q = map.project([b.lat, b.lng], 8), d = q.subtract(p), side = (d.x >= 0 ? 1 : -1) * (down ? -1 : 1) * 0.17;
   const mid = p.add(q).divideBy(2).add(L.point(d.y * side, -d.x * side));
-  const projected = Array.from({ length: 65 }, (_, i) => {
-    const s = i / 64, r = 1 - s;
-    return L.point(r * r * p.x + 2 * r * s * mid.x + s * s * q.x, r * r * p.y + 2 * r * s * mid.y + s * s * q.y);
-  });
-  return { projected, path: projected.map(pt => map.unproject(pt, 8)) };
+  return [p, mid, q].map(pt => map.unproject(pt, 8));
 }
 /** Shows all the given points in the part of the map the panel leaves free. */
 function frame(points, maxZoom, still = false) {
@@ -2057,7 +2109,7 @@ addEventListener('popstate', () => {
   history.replaceState(null, '', pagePath() + toLink());            // the search may have changed since
 });
 let searchOpener = null;
-function searchBackdrops() { return [$('mini'), $('panel'), document.querySelector('.mapWrap'), $('viewSwitch'), $('cookies'), $('offer')].filter(Boolean); }
+function searchBackdrops() { return [$('mini'), $('panel'), document.querySelector('.mapWrap'), $('viewSwitch'), $('cookies'), $('offer'), $('update')].filter(Boolean); }
 function updateToCount() {
   syncFilterState();
   const box = $('toCount'), text = $('q').value.trim();
@@ -2228,7 +2280,16 @@ $('currency').addEventListener('change', e => { state.currency = e.target.value;
 document.querySelectorAll('.open').forEach(b => b.addEventListener('click', () => openPop(b.dataset.pop)));
 document.addEventListener('pointerdown', e => { if (!phone.matches && !e.target.closest('.seg')) openPop(null); });
 document.querySelectorAll('#langPages a').forEach(a => a.addEventListener('click', () => store.set('ss2-lang', a.lang)));
-$('lang').addEventListener('change', async e => { lang = e.target.value; delete document.documentElement.dataset.lang; store.set('ss2-lang', lang); mapLanguage(); await start(); });
+$('langButton').addEventListener('click', () => openLangs($('langMenu').hidden));
+$('langPick').addEventListener('keydown', e => {
+  if ($('langMenu').hidden) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openLangs(true); } return; }
+  const all = [...$('langMenu').children], at = all.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); all.at(to % all.length).focus(); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openLangs(false); $('langButton').focus(); }
+  else if (e.key === 'Tab') openLangs(false);
+});
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#langPick')) openLangs(false); });
 $('max').addEventListener('input', e => { max = +e.target.value >= +e.target.max ? null : +e.target.value; syncUrlSoon(); rafRender(); });
 $('q').addEventListener('input', () => { summaries(); syncUrlSoon(); rafRender(); });
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter' && phone.matches && document.body.classList.contains('searching')) { e.preventDefault(); closeSearch(true); } });
@@ -2343,16 +2404,38 @@ $('install').addEventListener('click', install); $('installNow').addEventListene
 $('installLater').addEventListener('click', () => { store.set('ss10-install', 1); $('installTip').hidden = true; });
 navigator.serviceWorker?.register(new URL('sw.js', document.baseURI)).catch(() => {});
 
-/** An installed app can stay open for days. When someone comes back to it, it takes the newest version of the website. */
-let leftAt = 0;
-document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { leftAt = Date.now(); return; }
-  if (!leftAt || Date.now() - leftAt < 15 * 60e3) return;
-  const mine = document.querySelector('script[src*="app.js?"]')?.getAttribute('src');
-  const page = mine && await fetch(new URL(document.baseURI).pathname, { cache: 'no-store' }).then(x => (x.ok ? x.text() : ''), () => '');
-  const busy = document.hidden || open || document.querySelector('dialog[open]') || document.body.classList.contains('searching') || document.activeElement?.matches('input, select');
-  if (page?.includes('app.js?') && !page.includes(mine) && !busy) location.reload();       // the search is in the address, so it stays
+/**
+ * An installed app can stay open for days, so it looks for a new version of the website: when someone comes back to it,
+ * when the connection returns, and every half an hour. Coming back to it takes the new version at once.
+ * In the middle of something it only offers it, so nobody loses what they were doing.
+ */
+let leftAt = 0, lookedAt = Date.now(), newer = false;
+const inUse = () => document.hidden || open || editing || document.querySelector('dialog[open]') || document.body.classList.contains('searching') || document.activeElement?.matches('input, select, textarea');
+async function lookForUpdate(cameBack = false) {
+  if (!newer && Date.now() - lookedAt > 60e3) {
+    lookedAt = Date.now();
+    const mine = document.querySelector('script[src*="app.js?"]')?.getAttribute('src');
+    const page = mine && await fetch(new URL(document.baseURI).pathname, { cache: 'no-store' }).then(x => (x.ok ? x.text() : ''), () => '');
+    newer = !!page && page.includes('app.js?') && !page.includes(mine);
+  }
+  if (!newer) return;
+  if (cameBack && !inUse()) return location.reload();       // the search is in the address, so it stays
+  offerUpdate();
+}
+function offerUpdate() {
+  const box = $('update');
+  box.replaceChildren(el('span', {}, t('updateReady')), el('div', {},
+    el('button', { type: 'button', onclick: () => { box.hidden = true; } }, t('installLater')),
+    el('button', { type: 'button', className: 'yes', onclick: () => location.reload() }, t('updateNow'))));
+  box.hidden = false;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) leftAt = Date.now();
+  else if (leftAt) lookForUpdate(Date.now() - leftAt > 60e3);
 });
+addEventListener('online', () => lookForUpdate());
+setInterval(() => { if (!document.hidden && $('update').hidden) lookForUpdate(); }, 30 * 60e3);
+document.addEventListener('lang-changed', () => { if (!$('update').hidden) offerUpdate(); });
 async function start() {
   labels(); status = 'loading'; progress = null; render();
   const key = 'ss5-airports-' + lang, kept = store.get(key, null), mine = lang;
