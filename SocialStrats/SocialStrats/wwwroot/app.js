@@ -2324,6 +2324,8 @@ $('helloAgain').addEventListener('click', () => openHello());
 /* ---------- Installed on a phone or a computer ---------- */
 const asApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** Android phones get the app from Google Play. Nothing is offered inside that app. */
+const PLAY = /Android/.test(navigator.userAgent) && !asApp && !inStore ? 'https://play.google.com/store/apps/details?id=com.socialstrats.app' : '';
 let installer = null;      // the browser's own install window, once it offers one
 function offerInstall() {
   $('install').hidden = false;
@@ -2331,14 +2333,15 @@ function offerInstall() {
 }
 async function install() {
   store.set('ss10-install', 1); $('installTip').hidden = true;
+  if (PLAY) return void window.open(PLAY, '_blank', 'noopener');
   if (!installer) return toast(t('installIos'), 9000);
   const mine = installer; installer = null;            // it works only once
   mine.prompt();
   $('install').hidden = (await mine.userChoice).outcome === 'accepted';
 }
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; offerInstall(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (inStore) return; installer = e; offerInstall(); });
 addEventListener('appinstalled', () => { $('install').hidden = $('installTip').hidden = true; toast(t('installed')); });
-if (iPhone && !asApp && !/FBAN|FBAV|Instagram/.test(navigator.userAgent)) offerInstall();
+if (PLAY || (iPhone && !asApp && !/FBAN|FBAV|Instagram/.test(navigator.userAgent))) offerInstall();
 $('install').addEventListener('click', install); $('installNow').addEventListener('click', install);
 $('installLater').addEventListener('click', () => { store.set('ss10-install', 1); $('installTip').hidden = true; });
 navigator.serviceWorker?.register(new URL('sw.js', document.baseURI)).catch(() => {});

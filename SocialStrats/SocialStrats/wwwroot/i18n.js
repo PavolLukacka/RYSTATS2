@@ -166,9 +166,9 @@ const TEXT = {
 
 /** The pages for search engines, written by tools/pages.py. */
 const CITY_PAGES = {
-  sk: [['lacne-letenky-z-bratislavy', 'Lacné letenky z Bratislavy'], ['lacne-letenky-z-viedne', 'Lacné letenky z Viedne'], ['lacne-letenky-z-budapesti', 'Lacné letenky z Budapešti']],
-  en: [['cheap-flights-from-bratislava', 'Cheap flights from Bratislava'], ['cheap-flights-from-vienna', 'Cheap flights from Vienna'], ['cheap-flights-from-budapest', 'Cheap flights from Budapest']],
-  de: [['billigfluege-ab-bratislava', 'Billigflüge ab Bratislava'], ['billigfluege-ab-wien', 'Billigflüge ab Wien'], ['billigfluege-ab-budapest', 'Billigflüge ab Budapest']],
+  sk: [['lacne-letenky-z-bratislavy', 'Lacné letenky z Bratislavy'], ['lacne-letenky-z-viedne', 'Lacné letenky z Viedne'], ['lacne-letenky-z-budapesti', 'Lacné letenky z Budapešti'], ['lacne-letenky-z-kosic', 'Lacné letenky z Košíc'], ['lacne-letenky-z-prahy', 'Lacné letenky z Prahy'], ['lacne-letenky-z-krakova', 'Lacné letenky z Krakova']],
+  en: [['cheap-flights-from-bratislava', 'Cheap flights from Bratislava'], ['cheap-flights-from-vienna', 'Cheap flights from Vienna'], ['cheap-flights-from-budapest', 'Cheap flights from Budapest'], ['cheap-flights-from-kosice', 'Cheap flights from Košice'], ['cheap-flights-from-prague', 'Cheap flights from Prague'], ['cheap-flights-from-krakow', 'Cheap flights from Krakow']],
+  de: [['billigfluege-ab-bratislava', 'Billigflüge ab Bratislava'], ['billigfluege-ab-wien', 'Billigflüge ab Wien'], ['billigfluege-ab-budapest', 'Billigflüge ab Budapest'], ['billigfluege-ab-kosice', 'Billigflüge ab Košice'], ['billigfluege-ab-prag', 'Billigflüge ab Prag'], ['billigfluege-ab-krakau', 'Billigflüge ab Krakau']],
 };
 
 // Ryanair has no Slovak airport names. Airports only Wizz Air flies to come with Slovak names already.

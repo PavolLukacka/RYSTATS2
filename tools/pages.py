@@ -1,4 +1,4 @@
-"""Writes the pages for search engines: cheap flights from Bratislava, Vienna and Budapest in three languages, and sitemap.xml.
+"""Writes the pages for search engines: cheap flights from the airports in SLUG in three languages, and sitemap.xml.
 Run it again now and then (python tools/pages.py), commit and publish, so the prices and dates on them stay recent.
 With --home it only writes the Slovak and German home pages from index.html, without asking anybody; publish-page.sh checks they are current.
 It asks our own price server a few questions, one search per airline and airport, the same as one visitor does."""
@@ -15,10 +15,16 @@ SLUG = {
     'BTS': {'sk': 'lacne-letenky-z-bratislavy', 'en': 'cheap-flights-from-bratislava', 'de': 'billigfluege-ab-bratislava'},
     'VIE': {'sk': 'lacne-letenky-z-viedne', 'en': 'cheap-flights-from-vienna', 'de': 'billigfluege-ab-wien'},
     'BUD': {'sk': 'lacne-letenky-z-budapesti', 'en': 'cheap-flights-from-budapest', 'de': 'billigfluege-ab-budapest'},
+    'KSC': {'sk': 'lacne-letenky-z-kosic', 'en': 'cheap-flights-from-kosice', 'de': 'billigfluege-ab-kosice'},
+    'PRG': {'sk': 'lacne-letenky-z-prahy', 'en': 'cheap-flights-from-prague', 'de': 'billigfluege-ab-prag'},
+    'KRK': {'sk': 'lacne-letenky-z-krakova', 'en': 'cheap-flights-from-krakow', 'de': 'billigfluege-ab-krakau'},
 }
 FROM = {'BTS': {'sk': 'z Bratislavy', 'en': 'from Bratislava', 'de': 'ab Bratislava'},
         'VIE': {'sk': 'z Viedne', 'en': 'from Vienna', 'de': 'ab Wien'},
-        'BUD': {'sk': 'z Budapešti', 'en': 'from Budapest', 'de': 'ab Budapest'}}
+        'BUD': {'sk': 'z Budapešti', 'en': 'from Budapest', 'de': 'ab Budapest'},
+        'KSC': {'sk': 'z Košíc', 'en': 'from Košice', 'de': 'ab Košice'},
+        'PRG': {'sk': 'z Prahy', 'en': 'from Prague', 'de': 'ab Prag'},
+        'KRK': {'sk': 'z Krakova', 'en': 'from Krakow', 'de': 'ab Krakau'}}
 LAND = {  # code: sk, en, de
     'AE': 'Spojené arabské emiráty|United Arab Emirates|Vereinigte Arabische Emirate', 'AL': 'Albánsko|Albania|Albanien', 'AM': 'Arménsko|Armenia|Armenien',
     'AT': 'Rakúsko|Austria|Österreich', 'AZ': 'Azerbajdžan|Azerbaijan|Aserbaidschan', 'BA': 'Bosna a Hercegovina|Bosnia and Herzegovina|Bosnien und Herzegowina',
@@ -137,7 +143,8 @@ def main():
 
     data = {}
     for a in SLUG:
-        if len(fr[a]) < 10 or (len(w6[a]['fares']) + len(w6[a]['places']) < 5 and 'W6' in ports[a]['airlines']): sys.exit(f'Too few places from {a}. Nothing written.')
+        few = a == 'KSC'     # a small airport
+        if len(fr[a]) < (2 if few else 10) or (len(w6[a]['fares']) + len(w6[a]['places']) < (2 if few else 5) and 'W6' in ports[a]['airlines']): sys.exit(f'Too few places from {a}. Nothing written.')
         best = {}
         for f in fr[a] + w6[a]['fares']:
             if f['to'] in ports and (f['to'] not in best or f['price'] < best[f['to']]['price']): best[f['to']] = f
@@ -175,8 +182,7 @@ def main():
             key = lambda s: unicodedata.normalize('NFD', s).encode('ascii', 'ignore').lower()
             all_html = ''.join(f'<li><b>{esc(k)}</b>: {esc("; ".join(sorted(lands[k], key=key)))}</li>\n' for k in sorted(lands, key=key))
             near = ''
-            for o in SLUG:
-                if o == a: continue
+            for o in sorted((o for o in SLUG if o != a), key=lambda o: km(ports[a], ports[o]))[:2]:
                 both = [c for c in best if c in data[o][0]]
                 less = [c for c in both if data[o][0][c]['price'] < best[c]['price']]
                 near += f'<h3>{esc(name[o])}</h3>\n<p>' + t['nearText'].format(km=km(ports[a], ports[o]), both=len(both), less=len(less))
