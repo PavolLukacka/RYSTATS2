@@ -21,6 +21,12 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (reviewer access)
+Asked: finish Google Play. Reviewers cannot use anyone's Google account, and the user approved a code for them.
+Done: `REVIEW_CODE` (Render only, 20+ characters, empty = off) lets Google Play's reviewers in with Premium, through a link in the sign-in window that only the Android app shows. Changing or removing it ends the passes at once. After the review, remove it.
+Fixed: in the Android app Premium did not load right after signing in.
+Tests: `pentest.py` (new reviewer checks) and `premium.py`, both `failed: 0`; window tried in the browser.
+
 ## 2026-12-30, Claude (Google Play)
 Asked: create the app in Play Console and publish it for testers and review.
 Done: `android/` is a thin shell (Trusted Web Activity) around socialstrats.com, package `com.socialstrats.app`. `.well-known/assetlinks.json` ties the two together. Opened from it (`?app=android`, `inStore`), the page does not sell Premium, because Google allows that only through its own payments. The privacy page covers the app and deleting data.

@@ -99,6 +99,7 @@ app.MapGet("/api/awake", (HttpContext ctx) => { ctx.Response.Headers.CacheContro
 app.MapPost("/api/session", async (Proof proof, Members members, HttpContext ctx, CancellationToken ct) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
+    if (proof.Code is { Length: > 0 } code) return members.ReviewIn(code) is { } review ? Results.Ok(review) : Results.Unauthorized();
     try { return await members.SignInAsync(proof.Credential, ct) is { } pass ? Results.Ok(pass) : Results.Unauthorized(); }
     catch (HttpRequestException) { return Results.StatusCode(StatusCodes.Status502BadGateway); }
 }).RequireRateLimiting("sign-in");

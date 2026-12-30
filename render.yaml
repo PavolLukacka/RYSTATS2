@@ -52,6 +52,9 @@ services:
       # E-mails of people with free Premium, separated by commas. Typed in on Render only, never here: this repo is public.
       - key: FREE_PREMIUM
         sync: false
+      # Opens the app for Google Play's reviewers (at least 20 characters). Typed in on Render only. Without it there is no such way in.
+      - key: REVIEW_CODE
+        sync: false
       # Stripe as the official seller (Managed Payments): it deals with VAT. Needs Stripe's approval of the account.
       - key: STRIPE_SELLS
         value: "true"

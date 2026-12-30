@@ -24,6 +24,8 @@ class Members(IConfiguration settings, IHttpClientFactory http)
     // People who have Premium for free, by e-mail. The pass carries only a code made from the address, and only for people on this list.
     readonly HashSet<string> free = [];
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> gifted = new();
+    // One code for the people at Google Play who check the app, because they cannot use anyone's Google account. Empty means off.
+    readonly string review = settings["REVIEW_CODE"] is { Length: >= 20 } r ? r : "";
     IList<SecurityKey> googleKeys = [];
     DateTime fetched;
 
@@ -50,6 +52,12 @@ class Members(IConfiguration settings, IHttpClientFactory http)
             ValidIssuer = Name, ValidAudience = Name, IssuerSigningKey = ours, ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
         });
         if (!found.IsValid || found.ClaimsIdentity.FindFirst("sub")?.Value is not { } member) return null;
+        if (found.ClaimsIdentity.FindFirst("review")?.Value is { } reviewer)
+        {
+            // Changing or removing the code ends the passes made with it.
+            if (review == "" || reviewer != Code("review:" + review)) return null;
+            gifted[member] = true;
+        }
         if (found.ClaimsIdentity.FindFirst("free")?.Value is { } code && Free().Contains(code)) gifted[member] = true;
         return member;
     }
@@ -75,13 +83,27 @@ class Members(IConfiguration settings, IHttpClientFactory http)
         var claims = new List<Claim> { new("sub", Code(person)) };
         if (found.ClaimsIdentity.FindFirst("email_verified")?.Value is "true" or "True" && found.ClaimsIdentity.FindFirst("email")?.Value is { Length: > 0 } mail
             && Code("mail:" + mail.ToLowerInvariant()) is var gift && Free().Contains(gift)) claims.Add(new("free", gift));
+        return Pass(claims, found.ClaimsIdentity.FindFirst("name")?.Value);
+    }
+
+    /// <summary>A pass with Premium for the store's reviewers. Null when the code is wrong or this is switched off.</summary>
+    public object? ReviewIn(string code)
+    {
+        if (!Required || review == "" || code.Length > 200) return null;
+        var key = Code("review:" + review);
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(key), Encoding.ASCII.GetBytes(Code("review:" + code.Trim())))) return null;
+        return Pass([new("sub", Code("reviewer")), new("review", key)], "Reviewer");
+    }
+
+    object Pass(List<Claim> claims, string? name)
+    {
         var until = DateTime.UtcNow + PassLife;
         var pass = tokens.CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Name, Audience = Name, Expires = until, Subject = new ClaimsIdentity(claims),
             SigningCredentials = new(ours, SecurityAlgorithms.HmacSha256),
         });
-        return new { token = pass, until = new DateTimeOffset(until).ToUnixTimeMilliseconds(), name = found.ClaimsIdentity.FindFirst("name")?.Value };
+        return new { token = pass, until = new DateTimeOffset(until).ToUnixTimeMilliseconds(), name };
     }
 
     async Task<IList<SecurityKey>> KeysAsync(TimeSpan age, CancellationToken ct)
@@ -108,4 +130,4 @@ class Members(IConfiguration settings, IHttpClientFactory http)
     }
 }
 
-record Proof(string? Credential);
+record Proof(string? Credential, string? Code = null);

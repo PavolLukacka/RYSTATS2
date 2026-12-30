@@ -512,6 +512,9 @@ button.tab:hover { box-shadow: inset 0 0 0 2px var(--dusk); }
 .account .google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 48px; border: 1px solid #747775; border-radius: 12px; background: #fff; font-weight: 600; }
 .account .google:hover { background: var(--wash); }
 .account .google span { display: flex; }
+.account .review { display: grid; gap: 8px; margin-top: 12px; }
+.account .review label { font-size: 14px; font-weight: 600; }
+.account .review input { width: 100%; height: 48px; padding: 0 14px; border: 1px solid #747775; border-radius: 12px; font: inherit; font-size: 16px; }
 .cookies { position: fixed; right: 16px; bottom: 16px; z-index: 1900; width: min(420px, calc(100vw - 32px)); padding: 20px; border-radius: 20px; background: #fff; box-shadow: var(--float); }
 .cookies div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
 .cookies button { min-height: 46px; border: 0; border-radius: 12px; background: var(--dusk); color: #fff; font-weight: 600; }

@@ -30,6 +30,7 @@ Ak máte repozitár stiahnutý nanovo, pomenujte vzdialené repozitáre takto: `
 | `STRIPE_KEY` | Obmedzený kľúč (restricted key) zo Stripe. Je len na Renderi, nikdy v gite. Prázdny znamená, že Premium sa nepredáva |
 | `STRIPE_PRICE` | ID ceny predplatného v Stripe (`price_...`) |
 | `FREE_PREMIUM` | E-maily ľudí s Premium zadarmo, oddelené čiarkou. Len na Renderi, nikdy v gite (repozitár je verejný). Človek sa musí po pridaní odhlásiť a znova prihlásiť |
+| `REVIEW_CODE` | Kód pre recenzentov Google Play (aspoň 20 znakov). Len na Renderi a vo formulári v Play Console. V aplikácii pre Android ním otvoria celú aplikáciu bez účtu Google. Po kontrole ho vymažte alebo zmeňte, staré prihlásenia tým hneď skončia |
 | `STRIPE_SELLS` | `true` znamená, že oficiálnym predajcom je Stripe (Managed Payments): rieši DPH v jednotlivých krajinách, reklamácie platieb a podporu k platbám, za 3,5 % navyše k bežným poplatkom. Slovensko je podporované, Stripe musí účet schváliť |
 
 ## Zapnutie prihlásenia
