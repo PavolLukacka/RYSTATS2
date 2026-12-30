@@ -21,6 +21,14 @@ Open: what is unfinished, known problems, what the next agent should know
 
 # Entries
 
+## 2026-12-30, Claude (icon in Google results)
+Asked: Google shows the site without our icon.
+Found: Google had no icon stored for socialstrats.com. The site is new, and Google says icons take days to weeks. Google does not read SVG icons, `favicon.ico` was only 32 px (it recommends more than 48), and the city and privacy pages offered only the SVG.
+Done: `favicon.ico` drawn from `logo.svg` in 16, 32, 48 and 96 px at the same address, a 192 px PNG as a second icon on every page (also in `tools/pages.py`), and the right type for the icon in `tools/_headers`.
+Rule: do not change the address of the icon (`favicon.ico?2`), Google wants it stable.
+Checked: icon links on all pages answer 200 on a local copy, wide and 390 px.
+Open: after publishing, ask for the home page again in Search Console, then wait.
+
 ## 2026-12-30, Claude (Google Play forms)
 Asked: finish Google Play. Done in Play Console: Slovak listing with icon, production release 1 (1.0) for 177 countries, reviewer sign-in details, data safety (name, e-mail, account ID, searches; not shared), target age 16+ (the user's choice), `com.socialstrats.app` registered under the verified developer.
 Live: `REVIEW_CODE` set on Render by the user, price server and both pages at `5228eae`. Google's link service knows both app keys.
