@@ -25,7 +25,7 @@ try:
     keep('list')
     c.js("document.body.classList.add('wide'); map.invalidateSize(); map.setView([42.5, 13], 5, {animate:false}); 1"); time.sleep(5); keep('map5')
     c.js("document.body.classList.remove('wide'); map.invalidateSize(); 1")
-    c.js("[...document.querySelectorAll('#themes button')][0].click(); 1"); time.sleep(3); to('#list li', 74); keep('tips2')
+    c.js("document.querySelector('#themes .ask').click(); 1"); time.sleep(3); to('#list li', 74); keep('tips2')
     c.go(BASE + q + '&nights=2-2&outDays=5&backDays=7'); ready(); to('#list li', 66); c.js("$('viewSwitch').style.display='none'; 1"); keep('weekend')
     c.js("openDetail(places.filter(p => p.fares[0].back)[2].fares[0]); 1"); time.sleep(9); keep('trip'); c.js("document.querySelectorAll('#detail .year').forEach(e => e.remove()); 1"); c.js("const g=[...document.querySelectorAll('#detail *')].find(e => /^(BTS|VIE|STN|LTN|CGN|DTM) →/.test(e.textContent.trim()) && e.tagName==='BUTTON'); scrollTo(0, scrollY + g.getBoundingClientRect().top - 84); 1"); keep('trip2')
 finally: c.close()

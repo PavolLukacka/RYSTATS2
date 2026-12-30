@@ -14,7 +14,8 @@ Open: what is unfinished, known problems, what the next agent should know
 - Free hosting only, and ready for many visitors.
 - No gradients. Prices go from a pleasant green to red in five flat steps. The one exception is the sky strip in the time picker, which follows the real sunrise and sunset.
 - An airline badge at every destination. A page that works well on a phone. Not a copy of Google Maps.
-- Everyone can search. Signing in with Google opens the rest and keeps bots out.
+- Everyone can search. Signing in opens the rest and keeps bots out: mainly an ordinary e-mail and password with account management, and also Google, Facebook and others.
+- No sentence about Google's cookies in the sign-in window.
 - On a first visit ask for the location and start from the nearest airport, otherwise Bratislava.
 - Do not nag about the remaining Wizz Air places: one small notification after a while, automatic after a yes, and automatic without asking for people who have used the site longer.
 - No AI agent in the app.
@@ -32,7 +33,60 @@ Done:
 
 Checked: headless Chrome as Android, iPhone, computer and as the Play app; 390 px and 1280 px.
 
-Open: **nothing is published yet**, neither the website nor the store pictures. The uncommitted `terms.html` and its line in `sitemap.xml` belong to another agent and were left alone.
+Joined with `origin/rework` (accounts, weekends, new My plans) and checked again: unit tests, Android, iPhone, computer, Play app. For a minute the backup branch `gh-pages` held a page made from an older copy; it was put back to `3f21c1c`.
+
+Open: **the website part is not on socialstrats.com yet.** It needs `sh tools/publish-web.sh` with wrangler signed in to Cloudflare. The new pictures replace the ones from `tools/market-art.cjs`. The uncommitted `terms.html` and its line in `sitemap.xml` belong to another agent and were left alone.
+
+## 2026-12-30, Claude (our own accounts)
+Asked: take the sentence about Google's cookies out of the sign-in window; more ways to sign in, mainly an ordinary e-mail and password with account management.
+Done: `web/` holds accounts in a database on Cloudflare: e-mail with password, Facebook, Microsoft, change of name, e-mail and password, sign out everywhere, delete, trips kept in the account. `Members.cs` takes their signed proof next to Google's. Google works as before, so Premium stays with the same people.
+**The page is now published with `sh tools/publish-web.sh`. Uploading page.zip would switch the accounts off.**
+Checked: `tools/security/accounts.mjs` with and without e-mails, 0 failed, with stand-ins for Facebook, Microsoft and Resend; the whole window in Edge at 1280 and 390 px, en, sk, de.
+Open: `ACCOUNTS_OPEN` is "false" until the price server on Render has this version. The Android app stays without them until the Data safety form in Play Console is changed. Facebook, Microsoft and e-mails wait for their keys. Not tried with the real ones.
+
+## 2026-12-30, Claude (still map, new My plans, one time per direction)
+Asked: changing When or Times must not move the window or reload the map; a much better My plans, on phones too; take-off and landing should not be two settings for the same thing.
+Done, map: with the same airports the view stays. Earlier prices wait pale (`stale`, cannot be opened, never stored) until new ones come. `drawMap` keeps marks in `drawn` and changes only what differs. If none of the places is in sight, the map still returns to them. The bar's segments have fixed shares, so open choices stay put.
+Done, My plans: next trip large with a countdown, others by month, past ones folded. Price change next to the price. Removing can be undone. Compare is a mode of its own instead of a tick on every card.
+Done, times: one strip per direction, for take-off or landing. `carried` works out the other end from the shortest and longest flight on the map. Older links with both keep take-off. No change on the price server.
+Checked: Edge without a window, 1440, 390 and 320 px, en, sk, de, real Ryanair fares as stand-ins; all browser checks and unit tests passed.
+Publishing: for a few minutes the live page was broken. Right after the deploy Cloudflare still gave the old `i18n.js` and kept it under the new version address for a year. Published again with the mark `0790a92b`.
+**After every deploy, fetch each versioned address (`i18n.js?mark`) and compare it. If one is old, publish the same files again under a new mark.** Better: upload the files first, switch the pages second.
+Open: not tried on a real phone or with a real Google account.
+
+## 2026-12-30, Claude (several months, language menu back)
+Asked: the flags in the language menu were gone from the live page; several months should switch on and off under When.
+Found: `main` was published without `nav-login-update`, which had the menu. Both are joined here now.
+**Publish from this branch, or merge it into `main` first.** Otherwise the menu, the sign-in button, page updates and the smooth route disappear again.
+Done: `state.when` may hold several months ("2027-01,2027-02,2027-05"). `windows` makes stretches without a gap and `eachWindow` asks for each one after another, so nothing from the months between turns up. Turning the last month off goes back to the next three months. No change on the price server.
+Checked: Edge without a window at 1440 and 390 px with stand-in services: on, off, reload, shared link, both stretches asked, flags in en, sk, de. The real price server answered for two separate stretches.
+Open: many separate months mean more questions to the airlines and a longer search. Not checked with a real Google account or phone.
+
+## 2026-12-30, Claude (languages with flags, sign-in, app updates, route line)
+Asked: a nicer language dropdown with flags, proper sign-in, the phone app updating with the website, a smooth line to the destination. All on a new branch, `nav-login-update`.
+Done:
+- Language: `#langPick` in the bar replaces the select (`openLangs`, `pickLang` in `app.js`), with drawn flags because Windows has no flag emoji. Others hear about a change through the `lang-changed` event.
+- Sign-in: a labelled button in the bar, an account button in the phone bar (`#miniAccount`), a window that says what signing in is good for, and on a phone the language too. Still Google only: e-mail and password would need a database of people.
+- Updates: `lookForUpdate` looks when someone comes back, when the connection returns and every 30 minutes. Coming back after a minute takes the new version; in the middle of something it only offers it (`#update`). The Android app is the same page, so it needs no upload.
+- Route: `arc` draws one true curve. Leaflet's polylines round every joint to a whole pixel, which looked jagged. The plane is read from the drawn line.
+- The bar takes two rows from 1260 px (was 1180), so the sign-in label fits.
+Checked: Edge without a window, 1440 to 761, 390, 360 and 320 px, en, sk, de, keyboard, new version offered and taken, one and two legs. The price server and Google were stand-ins.
+Open: not checked with a real Google account, on a real phone or in the Android app. When testing, use a clean browser profile: `sw.js` keeps versioned files.
+
+## 2026-12-30, Claude (icon in Google results)
+Asked: Google shows the site without our icon.
+Found: Google had no icon stored for socialstrats.com. The site is new, and Google says icons take days to weeks. Google does not read SVG icons, `favicon.ico` was only 32 px (it recommends more than 48), and the city and privacy pages offered only the SVG.
+Done: `favicon.ico` drawn from `logo.svg` in 16, 32, 48 and 96 px at the same address, a 192 px PNG as a second icon on every page (also in `tools/pages.py`), and the right type for the icon in `tools/_headers`.
+Rule: do not change the address of the icon (`favicon.ico?2`), Google wants it stable.
+Checked: icon links on all pages answer 200 on a local copy, wide and 390 px.
+Open: after publishing, ask for the home page again in Search Console, then wait.
+
+## 2026-12-30, Codex
+Asked: use multiple agents to implement weekend travel, recommendations, first use and better localized Play screenshots.
+Done: 0b16890 adds a Friday–Sunday or flexible choice before the first fare search, manual/nearest/example airports, weekend shortcut, stay duration and sort, retry on empty exact weekends, and a Pick for me alternative within budget. No new airline calls for ranking. Compare same-length returns with at least four extra hours, capped at 25% premium. Shared searches bypass onboarding. No changes to sign-in requirements. Agents worked in isolated copies and the integration was done on rework.
+Done: fd0b9c0 updates android/store and adds tools/market-art.cjs. Use four raw phone captures per language (map, list, detail, recommendations) named sk-1.png through sk-4.png etc. Preview in android/store/weekend-preview.jpg.
+Checked: node --test tools/pick-return.test.cjs (4 pass), JS syntax, manifest, translations, Chrome 390 and 1360 in sk/en/de with real cached Ryanair Friday–Sunday results (BTS, STN, FMM) and stubbed other services. Checked onboarding, shared links, time sort, three picks and shortcut. 12 phone images at 1080x1920, three banners at 1024x500. No index or generated home page content changes.
+Open: not deployed or submitted to Play. Check physical Android, signed-in features and live Wizz separately. Times use rounded local arrival-to-departure hours, not sightseeing time. Fares are examples and change. Publish the PWA before replacing store artwork.
 
 ## 2026-12-30, Claude (Google Play forms)
 Asked: finish Google Play. Done in Play Console: Slovak listing with icon, production release 1 (1.0) for 177 countries, reviewer sign-in details, data safety (name, e-mail, account ID, searches; not shared), target age 16+ (the user's choice), `com.socialstrats.app` registered under the verified developer.

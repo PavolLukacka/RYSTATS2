@@ -12,3 +12,6 @@ tools/security/stand/
 /page.zip
 tools/social/out/
 tools/store/raw/
+/page/
+/web/.wrangler/
+/web/.dev.vars

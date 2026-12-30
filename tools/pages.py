@@ -207,6 +207,8 @@ def main():
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(desc)}">
 <meta property="og:image" content="{SITE}cover.jpg?1">
+<link rel="icon" href="../favicon.ico?2" sizes="16x16 32x32 48x48 96x96">
+<link rel="icon" href="../android-chrome-192x192.png?2" sizes="192x192" type="image/png">
 <link rel="icon" href="../logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&amp;display=swap">
 <link rel="stylesheet" href="../app.css">
