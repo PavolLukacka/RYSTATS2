@@ -3,6 +3,6 @@
   "target": {
     "namespace": "android_app",
     "package_name": "com.socialstrats.app",
-    "sha256_cert_fingerprints": ["73:6E:C5:A9:D5:34:75:B1:7C:58:43:00:3C:4A:07:D6:41:2A:30:5F:EB:FD:7F:32:26:9B:BB:58:4E:81:80:C5"]
+    "sha256_cert_fingerprints": ["A2:13:C1:61:9D:9D:88:EE:DF:B7:B9:06:C4:AB:36:59:74:7E:F2:A0:58:E8:C1:7B:28:0B:44:C4:C8:16:D6:74", "73:6E:C5:A9:D5:34:75:B1:7C:58:43:00:3C:4A:07:D6:41:2A:30:5F:EB:FD:7F:32:26:9B:BB:58:4E:81:80:C5"]
   }
 }]
