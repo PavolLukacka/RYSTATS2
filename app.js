@@ -1264,9 +1264,14 @@ function services(f) {
 /** terms.html still has blanks for the seller's name and address. Set to true once they are filled in: that shows every link to it. */
 const TERMS = false;
 let premium = { offered: false, active: false, price: null };
+/** Opened from the Google Play app (folder android). Google allows subscriptions there only through its own payments,
+ *  so that app does not sell Premium. People who already have it can use it after signing in. */
+const inStore = params.get('app') === 'android' || document.referrer.startsWith('android-app://com.socialstrats.app') || (() => { try { return sessionStorage.getItem('ss-store') === '1'; } catch { return false; } })();
+if (inStore) try { sessionStorage.setItem('ss-store', '1'); } catch {}
 /** Asks our server, which asks Stripe. The server also checks it for every premium search. */
 async function loadPremium() {
   try { premium = await api('premium', {}); } catch { return; }
+  if (inStore) premium.offered = false;
   accountButton(); if ($('account').open) openAccount();
   render(); if (open) renderDetail();
 }
@@ -1289,6 +1294,7 @@ async function toStripe(path, button) {
   } catch { button.disabled = false; button.nextElementSibling.textContent = t('payFailed'); }   // a toast would be behind the window
 }
 function openPremium() {
+  if (inStore) return;
   const box = $('premium'), p = premium.price, buy = el('button', { type: 'button', className: 'button', onclick: () => {
     if (guest()) { box.close(); askLogin(async () => { search(); await loadPremium(); if (!premium.active) openPremium(); }); } else toStripe(premium.active ? 'portal' : 'checkout', buy);
   } }, t(premium.active ? 'premiumManage' : guest() ? 'premiumSignIn' : 'premiumBuy'));
